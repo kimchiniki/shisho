@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="app-version" content="2026-12-21.1">
+<meta name="app-version" content="2026-12-21.2">
 <meta name="theme-color" content="#f4f3ee" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0e1310" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -143,6 +143,10 @@ dialog::backdrop{background:rgba(0,0,0,.35)}
 .mnav{position:absolute;top:0;left:0;right:0;height:56px;padding:6px 6px 0;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;background:var(--gbg);z-index:2}
 .mnav .t{font-weight:600;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:48vw;text-align:center}
 .mnav .l{justify-self:start}.mnav .r{justify-self:end}
+dialog.small{height:auto}
+.small .msc{position:static;margin-top:56px}
+.ask{margin:8px 4px 0;padding:0 0 0 1.2em;font-size:16px;line-height:1.6}
+.ask li+li{margin-top:8px}
 .grab{position:absolute;top:6px;left:50%;width:36px;height:5px;margin-left:-18px;border-radius:3px;background:var(--sep);z-index:3}
 .msc{position:absolute;inset:56px 0 0;overflow-y:auto;overscroll-behavior:contain;padding:8px calc(16px + var(--sr)) calc(40px + var(--sb)) calc(16px + var(--sl))}
 label.fld{display:block;width:100%}
@@ -439,7 +443,8 @@ async function findCover(b){
 const CV_GAP=3300,CV_AGAIN=30*864e5;
 const nap=ms=>new Promise(r=>setTimeout(r,ms));
 const needsCover=b=>{if(!b.title)return false;const c=covers.get(coverKey(b));return !c||(c.m==='none'&&Date.now()-c.at>CV_AGAIN)||(c.m==='scan'&&!c.tried)};
-const coverWants=()=>[...readingSorted(),...booksSorted(),...(S.recs[monthKey()]?.picks||[]),...Object.values(S.wish)].find(needsCover);
+/* this month's picks are at the top of the page, so they go first; picks from earlier months go last */
+const coverWants=()=>[...(S.recs[monthKey()]?.picks||[]),...readingSorted(),...booksSorted(),...Object.values(S.wish),...Object.keys(S.recs).sort().reverse().flatMap(k=>S.recs[k].picks||[])].find(needsCover);
 let cvBusy=false,cvWait=0,cvReady=false;
 async function lookForCovers(){
   if(!onWeb||!cvReady||cvBusy)return;
@@ -572,7 +577,7 @@ const sheet=$('sheet');
 let draft=null;
 /* the open "books not to recommend" sheet: {on: chosen names, own: names the person added} */
 let avoid=null;
-function openSheet(html){$('sheetBody').innerHTML=html;if(!sheet.open)sheet.showModal();$('sheetBody').querySelector('.msc')?.scrollTo(0,0)}
+function openSheet(html,small){sheet.classList.toggle('small',!!small);$('sheetBody').innerHTML=html;if(!sheet.open)sheet.showModal();$('sheetBody').querySelector('.msc')?.scrollTo(0,0)}
 function closeSheet(){draft=null;avoid=null;cover=null;scanReset();sheet.close()}
 const navBar=(l,t,r)=>'<div class="mnav"><span class="l">'+l+'</span><span class="t">'+esc(t)+'</span><span class="r">'+r+'</span></div>';
 const closeBtn='<button class="bb" type="button" data-close>閉じる</button>';
@@ -740,6 +745,14 @@ function openPick(pk){
     (st==='read'||st==='reading'?'<p class="gf" style="margin-top:20px">この本は'+(st==='read'?'本棚':'読書中の棚')+'に入っています。</p>':
     '<h3 class="gh">この本は</h3><div class="g">'+act('want','読みたい',st==='want')+act('reading','読み始める',false)+act('read','もう読んだ',false)+act('nope','ピンとこない',st==='nope')+'</div>'+
     '<p class="gf">「ピンとこない」にすると、来月から似た方向の本を避けます。</p>')+(appleRow(p)?'<div class="g" style="margin-top:20px">'+appleRow(p)+'</div>':'')+'</div>');
+}
+/* choosing again replaces what is on the screen, and on the GitHub page it costs money */
+function openRedo(){
+  const ps=S.recs[monthKey()]?.picks||[];if(!sample||S.busy||!ps.length)return;
+  openSheet(navBar('<button class="bb" type="button" data-close>やめる</button>','選び直しますか？','')+
+    '<div class="msc"><ul class="ask"><li>いま出ている'+ps.length+'冊は、新しいおすすめに入れ替わります。元には戻せません。</li><li>気になる本は、先に開いて「読みたい」を押しておくと、読みたい本に残ります。</li>'+
+    (onWeb?'<li>1回で30〜40円ほどのAPI料金がかかり、数分かかります。</li>':'')+'</ul>'+
+    '<button class="pb" id="redoGo" type="button">選び直してもらう</button></div>',1);
 }
 function openPast(k){
   const r=S.recs[k];if(!r)return;
@@ -991,7 +1004,9 @@ document.addEventListener('click',e=>{
   const ds=t.dataset;
   if(t.id==='addBtn'||t.id==='addBig')openForm();
   else if(t.id==='readingAdd')openForm(null,{status:'reading'});
-  else if(t.id==='ask'||t.id==='redo')askRec(false);
+  else if(t.id==='ask')askRec(false);
+  else if(t.id==='redo')openRedo();
+  else if(t.id==='redoGo'){closeSheet();askRec(false)}
   else if(ds.open)openView(ds.open);
   else if(ds.edit)openForm(S.books[ds.edit]);
   else if(ds.finish){const b=S.books[ds.finish];if(b){openForm(b,{status:'read',finishing:true});draft.status='read';draft.date=today();drawForm()}}
