@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="app-version" content="2026-12-20.2">
+<meta name="app-version" content="2026-12-21.1">
 <meta name="theme-color" content="#f4f3ee" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0e1310" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -65,8 +65,20 @@ button.rw:active{background:var(--press)}
 .rw .acc{display:flex;align-items:center;gap:8px;color:var(--sub);font-size:15px;white-space:nowrap;flex:none}
 .chev{width:8px;height:13px;color:var(--chev)}
 .stars-s{color:var(--br);font-size:12px;letter-spacing:1px}
-.sp{width:30px;height:42px;border-radius:3px 5px 5px 3px;display:grid;place-items:center;color:#fff;font:600 15px/1 var(--m);flex:none;box-shadow:inset 3px 0 0 rgba(0,0,0,.22)}
+.sp{position:relative;overflow:hidden;width:30px;height:42px;border-radius:3px 5px 5px 3px;display:grid;place-items:center;color:#fff;font:600 15px/1 var(--m);flex:none;box-shadow:inset 3px 0 0 rgba(0,0,0,.22)}
 .orx{color:var(--or)}
+.sp img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.sp:has(img){box-shadow:0 0 0 .5px var(--sep),0 1px 3px rgba(0,0,0,.2)}
+.web .g .sp,.web .mr .sp{width:40px;height:58px}
+.web .g>*+.rw.ico::before{left:68px}
+.web .sp.big{width:72px;height:104px;font-size:28px}
+
+/* choosing a cover */
+.cvs{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:16px 12px;margin-top:20px}
+.cvs button{display:block;border-radius:6px}
+.cvs button:active{opacity:.5}
+.cvs img{display:block;width:100%;aspect-ratio:2/3;object-fit:contain;object-position:bottom}
+.cvs small{display:block;font-size:12px;line-height:1.35;color:var(--sub);margin-top:6px;max-height:2.7em;overflow:hidden}
 .dz{justify-content:center;color:var(--red)}
 .empty{padding:22px 16px;color:var(--sub);font-size:15px;text-align:center}
 
@@ -228,6 +240,7 @@ label.scan:active{background:var(--press)}
     <button class="rw" id="importOpen" type="button"><span class="ti orx">記録を読み込む</span></button>
   </div>
   <p class="gf">おすすめはClaudeが選び、書名と著者をネットで確かめてから出します。それでも間違いが残ることがあるので、買う前に書店や図書館で確かめてください。</p>
+  <p class="gf" id="cvNote" hidden>表紙の画像はApple Booksのものです。探すために、書名と著者名だけをAppleに送ります。</p>
 </div></main>
 
 <dialog id="sheet"><div class="grab"></div><div id="sheetBody"></div></dialog>
@@ -337,7 +350,7 @@ const reviewText=b=>{
 };
 const allTags=()=>{const m={};for(const b of Object.values(S.books))for(const t of b.tags||[])m[t]=(m[t]||0)+1;return Object.keys(m).sort((a,b)=>m[b]-m[a])};
 const color=b=>COLORS[hash((b.title||'')+(b.author||''))%COLORS.length];
-const spine=(b,big)=>'<span class="sp'+(big?' big':'')+'" style="background:'+color(b)+'" aria-hidden="true">'+first(b.title)+'</span>';
+const spine=(b,big)=>'<span class="sp'+(big?' big':'')+'" style="background:'+color(b)+'" aria-hidden="true"'+(onWeb?' data-ck="'+esc(coverKey(b))+'"':'')+'>'+first(b.title)+coverImg(b)+'</span>';
 const bookByTitle=t=>Object.values(S.books).find(b=>key(b.title)===key(t));
 const wishByTitle=t=>Object.values(S.wish).find(w=>key(w.title)===key(t));
 /* where a recommended book stands now: what is on the shelf wins over what was tapped */
@@ -347,13 +360,152 @@ const RX={want:'読みたい',reading:'読書中',read:'読んだ',nope:'ピン�
 /* until the person chooses, the first set applies; an empty choice means nothing is ruled out */
 const avoidList=()=>{const a=S.prefs.main?.avoid;return Array.isArray(a)?a.map(String).filter(Boolean):AVOID_FIRST};
 
+/* ---------- covers (GitHub page only) ----------
+   Looked up at Apple Books by title and author. Nothing else about a book is sent.
+   Kept apart from the records, in IndexedDB: {k, u: image, l: Apple Books page, p: own photo, m: how it was set, at}
+   m: auto = found by itself, pick = chosen by the person, photo = own photo, scan = photo taken when the book was added,
+   off = no cover wanted, none = nothing found */
+const covers=new Map();
+const coverKey=b=>key(b.title)+'|'+key(b.author);
+const ART=/^https:\/\/is\d+-ssl\.mzstatic\.com\/image\/thumb\/[^\s"'<>]+\/240x360bb\.jpg$/,BOOKS=/^https:\/\/books\.apple\.com\/[^\s"'<>]+$/;
+const coverSrc=c=>!c||c.m==='off'?'':c.p||(ART.test(c.u||'')?c.u:'');
+const coverImg=b=>{if(!onWeb)return '';const u=coverSrc(covers.get(coverKey(b)));return u?'<img src="'+esc(u)+'" alt="" decoding="async" referrerpolicy="no-referrer">':''};
+let cvDb=null;
+const openCoverDb=()=>new Promise(ok=>{
+  try{
+    const r=indexedDB.open('shisho-san-covers',1);
+    r.onupgradeneeded=()=>r.result.createObjectStore('covers',{keyPath:'k'});
+    r.onerror=()=>ok(null);
+    r.onsuccess=()=>{const q=r.result.transaction('covers').objectStore('covers').getAll();q.onsuccess=()=>{for(const c of q.result)covers.set(c.k,c);ok(r.result)};q.onerror=()=>ok(r.result)};
+  }catch(e){ok(null)}
+});
+/* changes only the pictures, so a list being read does not jump or flicker */
+function paintCover(k){
+  const u=coverSrc(covers.get(k));
+  for(const el of document.querySelectorAll('.sp[data-ck]'))if(el.dataset.ck===k){
+    const im=el.querySelector('img');
+    if(im?.getAttribute('src')===u)continue;
+    im?.remove();
+    if(u){const n=new Image();n.alt='';n.referrerPolicy='no-referrer';n.src=u;el.append(n)}
+  }
+}
+function setCover(k,c){
+  if(c)covers.set(k,c={...c,k,at:Date.now()});else covers.delete(k);
+  try{const st=cvDb?.transaction('covers','readwrite').objectStore('covers');if(c)st?.put(c);else st?.delete(k)}catch(e){}
+  paintCover(k);
+}
+/* a cover the person set follows the book when its title or author is corrected */
+function moveCover(from,to){const c=covers.get(from);if(from!==to&&c&&['pick','photo','scan','off'].includes(c.m))setCover(to,c)}
+
+async function searchCovers(term,limit){
+  const r=await fetch('https://itunes.apple.com/search?'+new URLSearchParams({term,country:'jp',media:'ebook',limit}),{credentials:'omit',referrerPolicy:'no-referrer'});
+  if(!r.ok)throw {code:'busy'};
+  const text=x=>typeof x==='string'?x:'';
+  return ((await r.json()).results||[]).map(x=>({title:text(x.trackName),author:text(x.artistName),comic:(x.genres||[]).some(g=>/マンガ|コミック|グラフィック/.test(g)),
+    u:text(x.artworkUrl100).replace(/\/\d+x\d+bb\.(?:jpg|png)$/,'/240x360bb.jpg'),l:text(x.trackViewUrl)})).filter(x=>x.title&&ART.test(x.u));
+}
+const plain=t=>String(t||'').normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]/gu,'');
+/* shop notes in brackets go, a volume in brackets stays */
+const noNote=t=>String(t||'').normalize('NFKC').replace(/[【\[(〔《][^】\])〕》]*[】\])〕》]/g,x=>/^.(?:上|中|下|第?\d+)巻?.$/.test(x)?' '+x.slice(1,-1)+' ':' ').trim();
+const volume=t=>{const m=noNote(t).match(/(?:^|[\s\p{P}])(?:(上下)|(上|中|下)巻?|第?(\d{1,3})巻?)(?=$|[\s\p{P}])/u)||noNote(t).match(/()(上|中|下|\d{1,3})巻?$/);return m?m[1]||m[2]||String(+m[3]):''};
+/* 0 = another book. Higher = closer */
+function coverScore(b,r){
+  const bt=noNote(b.title),rt=noNote(r.title),a=plain(bt),c=plain(rt);if(!a||!c)return 0;
+  /* one title may go on with a subtitle or a volume, but only after a break: 「人間」 is not 「人間失格」 */
+  const goesOn=(long,short)=>{const L=long.trim(),S=short.trim();return L.toLowerCase().startsWith(S.toLowerCase())&&/^(?:[\s\p{P}\p{S}]|上巻?$|中巻?$|下巻?$|\d+巻?$)/u.test(L.slice(S.length))};
+  let n=a===c?4:goesOn(rt,bt)||goesOn(bt,rt)?3:titleKey(bt)===titleKey(rt)?2:0;if(!n)return 0;
+  if(/要約|解説|漫画|まんが|マンガ|コミック|朗読|試し読み|分冊|ガイド|読み解く/.test(r.title.replace(b.title,''))&&!/漫画|まんが|マンガ|コミック/.test(b.title))return 0;
+  const bv=volume(b.title),rv=volume(r.title);
+  if(bv&&rv&&bv!==rv&&rv!=='上下')return 0;
+  if(!bv&&rv&&!['上','1','上下'].includes(rv))n-=.5;
+  const ra=r.author.split(/\s*[,&、，\/／]\s*/).map(plain).filter(Boolean),ba=String(b.author||'').split(/[,&、，\/／]/).map(x=>plain(x.replace(/[(（].*?[)）]/g,''))).filter(Boolean);
+  if(!ba.length)return n===4&&!r.comic?n:0;
+  if(!ba.some(x=>ra.some(y=>x===y||(Math.min(x.length,y.length)>2&&(x.includes(y)||y.includes(x))))))return 0;
+  /* a comic made from a novel names the artist too */
+  if(r.comic&&ra.length>ba.length)return 0;
+  return n-(ra.length-1)*.05;
+}
+async function findCover(b){
+  const a1=String(b.author||'').split(/[,&、，\/／]/)[0].trim(),short=noNote(b.title).split(/\s*[:：〜~―—–|｜]\s*|\s+-\s+/)[0].trim();
+  const terms=[...new Set([noNote(b.title)+' '+a1,short+' '+a1].map(t=>t.trim()))];
+  for(const [i,t] of terms.entries()){
+    if(i)await nap(CV_GAP);
+    const best=(await searchCovers(t,12)).map(r=>[coverScore(b,r),r]).filter(x=>x[0]>0).sort((x,y)=>y[0]-x[0])[0];
+    if(best)return best[1];
+  }
+  return null;
+}
+/* Apple allows about 20 searches a minute, so books are looked up one by one */
+const CV_GAP=3300,CV_AGAIN=30*864e5;
+const nap=ms=>new Promise(r=>setTimeout(r,ms));
+const needsCover=b=>{if(!b.title)return false;const c=covers.get(coverKey(b));return !c||(c.m==='none'&&Date.now()-c.at>CV_AGAIN)||(c.m==='scan'&&!c.tried)};
+const coverWants=()=>[...readingSorted(),...booksSorted(),...(S.recs[monthKey()]?.picks||[]),...Object.values(S.wish)].find(needsCover);
+let cvBusy=false,cvWait=0,cvReady=false;
+async function lookForCovers(){
+  if(!onWeb||!cvReady||cvBusy)return;
+  cvBusy=true;
+  try{
+    for(let b;Date.now()>cvWait&&!document.hidden&&navigator.onLine!==false&&(b=coverWants());){
+      const k=coverKey(b);let r;
+      try{r=await findCover(b)}catch(e){cvWait=Date.now()+10*60000;break}
+      const now=covers.get(k);
+      /* what the person set while this was looking stays */
+      if(!now||now.m==='none'||now.m==='scan')setCover(k,r?{u:r.u,l:r.l,m:'auto'}:now?.p?{...now,tried:1}:{m:'none'});
+      await nap(CV_GAP);
+    }
+  }finally{cvBusy=false}
+}
+const appleRow=b=>{const c=onWeb&&covers.get(coverKey(b));return c&&!c.p&&coverSrc(c)&&BOOKS.test(c.l||'')?'<a class="rw" style="text-decoration:none" href="'+esc(c.l)+'" target="_blank" rel="noopener noreferrer"><span class="ti orx">Apple Booksで見る</span>'+chev+'</a>':''};
+const coverRows=(b,kind)=>onWeb?'<div class="g" style="margin-top:20px"><button class="rw" type="button" data-cover="'+kind+'|'+esc(b.id)+'"><span class="ti orx">表紙を変える</span>'+chev+'</button>'+appleRow(b)+'</div>':'';
+
+/* the open "change the cover" sheet: {kind, id, b, found, msg, n} */
+let cover=null;
+function openCover(ref){
+  const [kind,...x]=ref.split('|'),id=x.join('|'),b=S[kind]?.[id];if(!b)return;
+  cover={kind,id,b,found:[],msg:'',n:0};
+  openSheet(navBar('<button class="bb" type="button" data-cvback>戻る</button>','表紙を変える','')+
+    '<div class="msc">'+bookHead(b,b.author)+
+    '<div class="g" style="margin-top:20px"><label class="rw scan"><svg aria-hidden="true"><use href="#i-cam"/></svg><span class="ti orx">自分の写真を使う</span><input id="cvFile" type="file" accept="image/*"></label>'+
+    '<button class="rw" type="button" data-cvset="auto"><span class="ti orx">自動で探し直す</span></button><button class="rw dz" type="button" data-cvset="off"><span class="ti">表紙を出さない</span></button></div>'+
+    '<h3 class="gh">Apple Booksから選ぶ</h3><form id="cvForm" class="srch"><svg><use href="#i-search"/></svg><input id="cvQ" type="search" enterkeyhint="search" aria-label="表紙を探すことば" value="'+esc((noNote(b.title)+' '+(b.author||'')).trim())+'"></form><div id="cvBox" aria-live="polite"></div>'+
+    '<p class="gf">検索のことばは、Appleに送られます。写真はこの端末にだけ保存し、「すべての記録をコピー」には含めません。</p></div>');
+  findChoices();
+}
+function drawChoices(){const el=$('cvBox');if(el)el.innerHTML=cover.msg?'<p class="empty">'+esc(cover.msg)+'</p>':'<div class="cvs">'+cover.found.map((r,i)=>'<button type="button" data-cvpick="'+i+'"><img src="'+esc(r.u)+'" alt="" loading="lazy" referrerpolicy="no-referrer"><small>'+esc(r.title)+'</small></button>').join('')+'</div>'}
+async function findChoices(){
+  const c=cover,q=$('cvQ').value.trim(),n=++c.n;if(!q)return;
+  c.msg='探しています…';drawChoices();
+  let found=[],msg='';
+  try{found=await searchCovers(q,24);msg=found.length?'':'見つかりませんでした。ことばを短くするか、自分の写真を使ってください。'}
+  catch(e){msg=navigator.onLine===false?'通信できないので探せませんでした。':'いまは探せませんでした。1分ほどおいて、もう一度試してください。'}
+  if(cover!==c||c.n!==n)return;
+  c.found=found;c.msg=msg;drawChoices();
+}
+const backToBook=c=>{cover=null;c.kind==='books'?openView(c.id):openWish(c.id)};
+function chooseCover(v,msg){const c=cover;setCover(coverKey(c.b),v);backToBook(c);toast(msg);lookForCovers()}
+/* small enough to keep for every book */
+async function toThumb(file){
+  const url=URL.createObjectURL(file);
+  try{
+    const im=new Image();im.src=url;await im.decode();
+    const k=Math.min(1,360/Math.max(im.naturalWidth,im.naturalHeight)),c=document.createElement('canvas');
+    c.width=Math.round(im.naturalWidth*k);c.height=Math.round(im.naturalHeight*k);
+    c.getContext('2d').drawImage(im,0,0,c.width,c.height);
+    const u=c.toDataURL('image/jpeg',.8);return /^data:image\/jpeg;base64,/.test(u)?u:'';
+  }catch(e){return ''}finally{URL.revokeObjectURL(url)}
+}
+async function photoCover(file){
+  const c=cover,p=await toThumb(file);if(cover!==c)return;
+  if(p)chooseCover({p,m:'photo'},'表紙を変えました');else toast('この写真は使えませんでした');
+}
+
 /* ---------- render ---------- */
 function renderAvoid(){const a=avoidList();$('avoidNow').textContent=S.mode==='loading'||(S.mode==='db'&&!S.got.prefs)?'読み込んでいます…':a.length?a.join('、'):'なし'}
 function renderApi(){
   if(!onWeb)return;
   $('apiBox').innerHTML='<div class="g" style="margin-top:20px"><button class="rw" id="apiOpen" type="button"><span class="ti"><b>司書さんとの接続</b><small>'+(sample?'接続の設定ずみ':'まだつながっていません')+'</small></span>'+chev+'</button></div><p class="gf">おすすめと表紙の読み取りに使います。つながなくても、記録はすべて使えます。</p>';
 }
-function render(){renderAvoid();renderApi();renderStatus();renderRec();renderReading();renderShelf();renderWish();renderPast()}
+function render(){renderAvoid();renderApi();renderStatus();renderRec();renderReading();renderShelf();renderWish();renderPast();lookForCovers()}
 
 function renderStatus(){
   const n=booksSorted().length,r=readingSorted().length;
@@ -421,15 +573,15 @@ let draft=null;
 /* the open "books not to recommend" sheet: {on: chosen names, own: names the person added} */
 let avoid=null;
 function openSheet(html){$('sheetBody').innerHTML=html;if(!sheet.open)sheet.showModal();$('sheetBody').querySelector('.msc')?.scrollTo(0,0)}
-function closeSheet(){draft=null;avoid=null;scanReset();sheet.close()}
+function closeSheet(){draft=null;avoid=null;cover=null;scanReset();sheet.close()}
 const navBar=(l,t,r)=>'<div class="mnav"><span class="l">'+l+'</span><span class="t">'+esc(t)+'</span><span class="r">'+r+'</span></div>';
 const closeBtn='<button class="bb" type="button" data-close>閉じる</button>';
 const bookHead=(b,sub)=>'<div class="pk" style="margin:8px 4px 0">'+spine(b,1)+'<div><h2 class="vt">'+esc(b.title)+'</h2><p class="vm">'+esc(sub)+'</p></div></div>';
 
 /* ---------- cover photo -> title, author and genre ---------- */
 /* can: this view may send images. The row is hidden where it cannot. */
-const scan={can:false,ctl:null,msg:'',bad:false,author:'',tags:'',wish:false};
-function scanReset(){scan.ctl?.abort();scan.ctl=null;scan.msg='';scan.bad=false;scan.author='';scan.tags=''}
+const scan={can:false,ctl:null,msg:'',bad:false,author:'',tags:'',wish:false,thumb:''};
+function scanReset(){scan.ctl?.abort();scan.ctl=null;scan.msg='';scan.bad=false;scan.author='';scan.tags='';scan.thumb=''}
 function scanHtml(){
   const note=t=>'<p class="gf'+(scan.bad?' bad':'')+'">'+esc(t)+'</p>';
   if(!sample||!scan.can)return scan.msg?note(scan.msg):'';
@@ -472,13 +624,14 @@ async function runScan(file){
   const was=ids().map(i=>$(i)?.value??'');
   drawScan();
   try{
-    const jpg=await toJpeg(file);
+    const jpg=await toJpeg(file),thumb=onWeb?await toThumb(jpg):'';
     if(scan.ctl!==ctl)return;
     const v=await sample.json(scanPrompt(known.slice(0,40)),{images:[jpg],modelTier:'default',signal:ctl.signal});
     if(scan.ctl!==ctl)return;
     const clean=x=>typeof x==='string'?x.replace(/\s+/g,' ').trim():'';
     const title=clean(v?.title),author=clean(v?.author);
     if(!title)throw {code:'unread'};
+    scan.thumb=thumb;
     const [ti,au,tg]=ids().map(i=>$(i));
     /* what was typed while waiting stays; an author left from the previous photo does not */
     if(ti&&ti.value===was[0])ti.value=title;
@@ -543,6 +696,8 @@ function syncDraft(){
   if($('fText'))draft.text=$('fText').value;
   document.querySelectorAll('[data-q]').forEach(t=>draft.answers[t.dataset.q]=t.value);
 }
+/* shown until a cover is found, and for good when there is none */
+function keepScan(b){const c=covers.get(coverKey(b));if(scan.thumb&&(!c||c.m==='none'))setCover(coverKey(b),{p:scan.thumb,m:'scan'})}
 function saveForm(){
   syncDraft();const d=draft;
   if(!d.title.trim()){toast('タイトルを入れてください');$('fTitle').focus();return}
@@ -553,6 +708,7 @@ function saveForm(){
     review:{mode:d.mode,text:d.text.trim(),answers},at:old?.at||Date.now(),updated:Date.now()};
   if(rd){book.status='reading';book.started=d.started||today()}else if(old?.started||d.finishing)book.started=old?.started||'';
   if(!rd)book.shelvedAt=old&&!isReading(old)?old.shelvedAt||old.at||Date.now():Date.now();
+  if(onWeb){if(old)moveCover(coverKey(old),coverKey(book));keepScan(book)}
   put('books',id,book);
   const w=d.wishId?S.wish[d.wishId]:wishByTitle(book.title);if(w)put('wish',w.id,null);
   if(d.pk)setReaction(d.pk,rd?'reading':'read');
@@ -569,7 +725,7 @@ function openView(id){
     (rd?'<button class="pb" type="button" data-finish="'+esc(b.id)+'">読み終えた</button>':
     '<div class="g" style="margin-top:20px"><div class="rw"><span class="ti">評価</span><span class="acc">'+(b.rating?'<span class="stars-s" style="font-size:17px">'+'★'.repeat(b.rating)+'</span>':'なし')+'</span></div>'+
     '<div class="rw"><span class="ti">タグ</span><span class="acc">'+esc((b.tags||[]).join('、')||'なし')+'</span></div></div>')+
-    '<h3 class="gh">'+(rd?'メモ・途中の感想':'感想')+(rv.mode==='q'?'（質問に答える）':'')+'</h3><div class="g">'+(body||'<p class="empty">'+(rd?'メモはまだありません':'感想はまだありません')+'</p>')+'</div></div>');
+    '<h3 class="gh">'+(rd?'メモ・途中の感想':'感想')+(rv.mode==='q'?'（質問に答える）':'')+'</h3><div class="g">'+(body||'<p class="empty">'+(rd?'メモはまだありません':'感想はまだありません')+'</p>')+'</div>'+coverRows(b,'books')+'</div>');
 }
 function getPick(pk){const [mk,i]=String(pk).split('|');const r=S.recs[mk];return r?.picks?.[+i]?{r,mk,i:+i,p:r.picks[+i]}:null}
 function setReaction(pk,rx){const g=getPick(pk);if(!g)return;const picks=g.r.picks.map((q,j)=>j===g.i?{...q,reaction:rx}:q);put('recs',g.mk,{...g.r,picks})}
@@ -583,7 +739,7 @@ function openPick(pk){
     p.checked==='no'?'<p class="gf" style="margin-top:20px">この本が実在するか、ネットでは確かめられませんでした。探す前に書名を確かめてください。</p>':'')+
     (st==='read'||st==='reading'?'<p class="gf" style="margin-top:20px">この本は'+(st==='read'?'本棚':'読書中の棚')+'に入っています。</p>':
     '<h3 class="gh">この本は</h3><div class="g">'+act('want','読みたい',st==='want')+act('reading','読み始める',false)+act('read','もう読んだ',false)+act('nope','ピンとこない',st==='nope')+'</div>'+
-    '<p class="gf">「ピンとこない」にすると、来月から似た方向の本を避けます。</p>')+'</div>');
+    '<p class="gf">「ピンとこない」にすると、来月から似た方向の本を避けます。</p>')+(appleRow(p)?'<div class="g" style="margin-top:20px">'+appleRow(p)+'</div>':'')+'</div>');
 }
 function openPast(k){
   const r=S.recs[k];if(!r)return;
@@ -597,7 +753,7 @@ function openWish(id){
     '<div class="msc">'+bookHead(w,[w.author,w.from?w.from+'のおすすめ':''].filter(Boolean).join('・'))+
     (w.reason?'<div class="g" style="margin-top:20px"><p class="rv">'+esc(w.reason)+'</p></div>':'')+
     '<button class="pb" type="button" data-wstart="'+esc(id)+'">読み始める</button>'+
-    '<div class="g" style="margin-top:20px"><button class="rw" type="button" data-read="'+esc(id)+'"><span class="ti orx">もう読んだ（本棚に登録）</span></button><button class="rw dz" type="button" data-wdel="'+esc(id)+'">読みたい本から外す</button></div></div>');
+    '<div class="g" style="margin-top:20px"><button class="rw" type="button" data-read="'+esc(id)+'"><span class="ti orx">もう読んだ（本棚に登録）</span></button><button class="rw dz" type="button" data-wdel="'+esc(id)+'">読みたい本から外す</button></div>'+coverRows(w,'wish')+'</div>');
 }
 function startReading(title,author,extra){
   const ex=bookByTitle(title);if(ex){toast('もう棚に入っています');return}
@@ -867,12 +1023,16 @@ document.addEventListener('click',e=>{
   else if(t.id==='wishAdd')openWishAdd();
   else if(t.id==='apiOpen'||t.id==='apiOpen2')openApi();
   else if(t.id==='apiOff'){try{localStorage.removeItem(LS_API)}catch(e){}connectApi();closeSheet();render();toast('接続をやめました')}
+  else if(ds.cover)openCover(ds.cover);
+  else if('cvback' in ds)backToBook(cover);
+  else if(ds.cvpick){const r=cover.found[+ds.cvpick];if(r)chooseCover({u:r.u,l:r.l,m:'pick'},'表紙を変えました')}
+  else if(ds.cvset)chooseCover(ds.cvset==='off'?{m:'off'}:null,ds.cvset==='off'?'表紙を出さないようにしました':'表紙を探し直します');
   else if(t.id==='importOpen')openImport();
   else if(t.id==='avoidOpen')openAvoid();
   else if(t.id==='avoidAdd'){addAvoid();$('avoidNew').focus()}
   else if(ds.avoid){const n=ds.avoid,on=avoid.on.includes(n);avoid.on=on?avoid.on.filter(x=>x!==n):[...avoid.on,n];t.setAttribute('aria-pressed',!on)}
   else if(t.id==='copyAll'){
-    const txt=JSON.stringify({app:'shisho-san',v:1,books:Object.values(S.books),wish:Object.values(S.wish),recs:Object.values(S.recs),prefs:Object.values(S.prefs)});
+    const txt=JSON.stringify({app:'shisho-san',v:1,books:Object.values(S.books),wish:Object.values(S.wish),recs:Object.values(S.recs),prefs:Object.values(S.prefs),...(onWeb?{covers:[...covers.values()].filter(c=>c.m==='pick'||c.m==='off').map(({k,u,l,m})=>({k,u,l,m}))}:{})});
     navigator.clipboard.writeText(txt).then(()=>toast('コピーしました'),()=>{openSheet(navBar(closeBtn,'記録','')+'<div class="msc"><p class="gf" style="margin:8px 4px 10px">自動でコピーできませんでした。下の文字をすべて選んでコピーしてください。</p><textarea class="copybox" id="cb" readonly></textarea></div>');$('cb').value=txt;$('cb').select()});
   }
 });
@@ -880,9 +1040,10 @@ sheet.addEventListener('submit',e=>{
   e.preventDefault();
   const f=e.target.id;
   if(f==='bookForm')saveForm();
+  else if(f==='cvForm'){$('cvQ').blur();findChoices()}
   else if(f==='avoidForm')saveAvoid();
   else if(f==='apiForm')saveApi();
-  else if(f==='wishForm'){const ti=$('wTitle').value.trim();if(!ti)return;const id=newId();put('wish',id,{id,title:ti,author:$('wAuthor').value.trim(),from:'',at:Date.now()});closeSheet();toast('読みたい本に入れました')}
+  else if(f==='wishForm'){const ti=$('wTitle').value.trim();if(!ti)return;const id=newId(),w={id,title:ti,author:$('wAuthor').value.trim(),from:'',at:Date.now()};if(onWeb)keepScan(w);put('wish',id,w);closeSheet();toast('読みたい本に入れました')}
   else if(f==='impForm'){
     let o;try{o=JSON.parse($('importBox').value)}catch(err){toast('読み込めない形式です');return}
     if(o?.app!=='shisho-san'){toast('司書さんの記録ではないようです');return}
@@ -900,11 +1061,15 @@ sheet.addEventListener('submit',e=>{
       const prev=[...(ex?.prev||[]),...(r.prev||[]),...moved];
       put('recs',mk,{...r,...(prev.length?{prev}:{})});
     }
+    if(onWeb)for(const c of o.covers||[])if(typeof c?.k==='string'&&(c.m==='off'||(c.m==='pick'&&ART.test(c.u||''))))setCover(c.k,c.m==='off'?{m:'off'}:{u:c.u,l:BOOKS.test(c.l||'')?c.l:'',m:'pick'});
     closeSheet();toast([n?n+'冊':'',(o.recs||[]).length?'おすすめ':''].filter(Boolean).join('と')+'を読み込みました');
   }
 });
-sheet.addEventListener('close',()=>{draft=null;avoid=null;scanReset()});
-sheet.addEventListener('change',e=>{if(e.target.id==='scanFile'&&e.target.files[0])runScan(e.target.files[0])});
+sheet.addEventListener('close',()=>{draft=null;avoid=null;cover=null;scanReset()});
+sheet.addEventListener('change',e=>{if(e.target.id==='scanFile'&&e.target.files[0])runScan(e.target.files[0]);else if(e.target.id==='cvFile'&&e.target.files[0])photoCover(e.target.files[0])});
+/* a picture that cannot load (no connection, or gone) gives way to the plain spine */
+document.addEventListener('error',e=>{if(e.target.matches?.('.sp img'))e.target.remove()},true);
+addEventListener('online',()=>{cvWait=0;if(onWeb)render()});
 sheet.addEventListener('click',e=>{if(e.target===sheet)closeSheet()});
 /* Enter in the add field adds, instead of saving the sheet */
 sheet.addEventListener('keydown',e=>{if(e.target.id==='avoidNew'&&e.key==='Enter'){e.preventDefault();if(!e.isComposing&&e.keyCode!==229)addAvoid()}});
@@ -945,6 +1110,8 @@ if(onWeb&&/[?&]v=/.test(location.search))history.replaceState(null,'',location.p
 /* ---------- boot ---------- */
 render();
 if(onWeb){
+  document.documentElement.classList.add('web');$('cvNote').hidden=false;
+  openCoverDb().then(d=>{cvDb=d;cvReady=true;render()});
   S.mode='local';loadLocal();connectApi();try{navigator.storage?.persist?.()}catch(e){}
   render();checkUpdate();maybeAuto();
 }else (async()=>{
