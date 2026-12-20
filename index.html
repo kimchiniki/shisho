@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="app-version" content="2026-12-21.2">
+<meta name="app-version" content="2026-12-21.3">
 <meta name="theme-color" content="#f4f3ee" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0e1310" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -183,6 +183,12 @@ label.scan:active{background:var(--press)}
 #scanBox:not(:empty){margin:8px 0 20px}
 .gf.bad{color:var(--red)}
 
+/* barcode */
+#codeBox:not(:empty){margin:8px 0 12px}
+.cam{position:relative;aspect-ratio:16/10;background:#000;overflow:hidden}
+.cam video{width:100%;height:100%;object-fit:cover;display:block}
+.cam i{position:absolute;inset:26% 12%;border:2px solid #fff;border-radius:10px;box-shadow:0 0 0 999px rgba(0,0,0,.35)}
+
 /* genres to avoid */
 .addrow{display:flex;align-items:center;gap:8px;padding:4px 8px 4px 16px;min-height:48px}
 .addrow input{flex:1;border:0;background:none;font-size:17px;outline:0;min-height:40px}
@@ -203,6 +209,7 @@ label.scan:active{background:var(--press)}
   <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="5" stroke="currentColor" stroke-width="1.8" fill="none"/><path d="m11 11 3.5 3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="currentColor"/><path d="m7 12.5 3.2 3.2L17 9" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
   <symbol id="i-cam" viewBox="0 0 24 24"><path d="M4.5 7.5h3L9 5h6l1.5 2.5h3c.8 0 1.5.7 1.5 1.5v9c0 .8-.7 1.5-1.5 1.5h-15c-.8 0-1.5-.7-1.5-1.5V9c0-.8.7-1.5 1.5-1.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" fill="none"/><circle cx="12" cy="13" r="3.6" stroke="currentColor" stroke-width="1.8" fill="none"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="M4 8V6.5C4 5.1 5.1 4 6.5 4H8M16 4h1.5C18.900 4 20 5.100 20 6.500V8M20 16v1.500c0 1.400-1.100 2.500-2.500 2.500H16M8 20H6.500C5.100 20 4 18.900 4 17.500V16M8 8.500v7M11 8.500v7M13.500 8.500v7M16 8.500v7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/></symbol>
   <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5C4 4.7 4.7 4 5.5 4H11v16H5.5c-.8 0-1.5-.7-1.5-1.5v-13ZM13 4h5.5c.8 0 1.5.7 1.5 1.5v13c0 .8-.7 1.5-1.5 1.5H13V4Z" fill="currentColor"/></symbol>
 </svg>
 
@@ -244,7 +251,7 @@ label.scan:active{background:var(--press)}
     <button class="rw" id="importOpen" type="button"><span class="ti orx">記録を読み込む</span></button>
   </div>
   <p class="gf">おすすめはClaudeが選び、書名と著者をネットで確かめてから出します。それでも間違いが残ることがあるので、買う前に書店や図書館で確かめてください。</p>
-  <p class="gf" id="cvNote" hidden>表紙の画像はApple Booksのものです。探すために、書名と著者名だけをAppleに送ります。</p>
+  <p class="gf" id="cvNote" hidden>表紙の画像はApple Booksのものです。探すために、書名と著者名だけをAppleに送ります。バーコードで本を探すときは、その番号だけを書誌データのopenBDに送ります。</p>
 </div></main>
 
 <dialog id="sheet"><div class="grab"></div><div id="sheetBody"></div></dialog>
@@ -401,8 +408,10 @@ function setCover(k,c){
 /* a cover the person set follows the book when its title or author is corrected */
 function moveCover(from,to){const c=covers.get(from);if(from!==to&&c&&['pick','photo','scan','off'].includes(c.m))setCover(to,c)}
 
-async function searchCovers(term,limit){
-  const r=await fetch('https://itunes.apple.com/search?'+new URLSearchParams({term,country:'jp',media:'ebook',limit}),{credentials:'omit',referrerPolicy:'no-referrer'});
+/* gives up after a while, so a slow server never leaves the screen waiting */
+const within=ms=>{const c=new AbortController();setTimeout(()=>c.abort(),ms);return c.signal};
+async function searchCovers(term,limit,ms=12000){
+  const r=await fetch('https://itunes.apple.com/search?'+new URLSearchParams({term,country:'jp',media:'ebook',limit}),{credentials:'omit',referrerPolicy:'no-referrer',signal:within(ms)});
   if(!r.ok)throw {code:'busy'};
   const text=x=>typeof x==='string'?x:'';
   return ((await r.json()).results||[]).map(x=>({title:text(x.trackName),author:text(x.artistName),comic:(x.genres||[]).some(g=>/マンガ|コミック|グラフィック/.test(g)),
@@ -583,10 +592,183 @@ const navBar=(l,t,r)=>'<div class="mnav"><span class="l">'+l+'</span><span class
 const closeBtn='<button class="bb" type="button" data-close>閉じる</button>';
 const bookHead=(b,sub)=>'<div class="pk" style="margin:8px 4px 0">'+spine(b,1)+'<div><h2 class="vt">'+esc(b.title)+'</h2><p class="vm">'+esc(sub)+'</p></div></div>';
 
+/* ---------- barcode (GitHub page only) ----------
+   EAN-13 read from camera frames. Only 978 and 979 count, so the second code on Japanese books (192…) is passed over */
+const EAN=['3211','2221','2122','1411','1132','1231','1114','1312','1213','3112'].map(s=>[...s].map(Number));
+const EAN_FIRST=['LLLLLL','LLGLGG','LLGGLG','LLGGGL','LGLLGG','LGGLLG','LGGGLL','LGLGLG','LGLGGL','LGGLGL'];
+const eanOk=s=>/^97[89]\d{10}$/.test(s)&&[...s].reduce((n,c,i)=>n+c*(i%2?3:1),0)%10===0;
+/* places where the line crosses halfway between a light and a dark stretch; blur moves these very little */
+function eanEdges(a,q){
+  let lo=255,hi=0;for(const v of a){if(v<lo)lo=v;if(v>hi)hi=v}
+  const min=Math.max(14,(hi-lo)*q),pts=[];let dir=0,at=0,top=0,low=0;
+  for(let i=1;i<a.length;i++){
+    if(!dir){
+      if(a[i]>a[top])top=i;if(a[i]<a[low])low=i;
+      if(a[i]-a[low]>=min){pts.push(low);dir=1;at=i}else if(a[top]-a[i]>=min){pts.push(top);dir=-1;at=i}
+    }else if(dir>0?a[i]>a[at]:a[i]<a[at])at=i;
+    else if(Math.abs(a[i]-a[at])>=min){pts.push(at);dir=-dir;at=i}
+  }
+  pts.push(at);
+  const out=[];
+  for(let k=1;k<pts.length;k++){
+    const p=pts[k-1],q=pts[k],mid=(a[p]+a[q])/2,up=a[q]>a[p];
+    for(let i=p+1;i<=q;i++)if(up?a[i]>=mid:a[i]<=mid){out.push({x:i-1+(mid-a[i-1])/((a[i]-a[i-1])||1),dark:!up});break}
+  }
+  return out;
+}
+function eanDigit(w,dark0,off){
+  /* off: how much ink makes dark bars wider than they should be */
+  const v=w.map((x,i)=>x+((i%2===0)===dark0?-off:off)),sum=v[0]+v[1]+v[2]+v[3];let best=9,d=-1,rev=false;
+  for(let n=0;n<10;n++)for(const r of [false,true]){
+    let e=0;for(let i=0;i<4;i++)e+=Math.abs(v[i]*7/sum-EAN[n][r?3-i:i]);
+    if(e<best){best=e;d=n;rev=r}
+  }
+  return {d,rev,e:best};
+}
+function eanRuns(w){
+  const total=w.reduce((a,b)=>a+b,0),m=total/95,near=(x,t)=>Math.abs(x/m-t)<.75;
+  for(const i of [0,1,2,27,28,29,30,31,56,57,58])if(!near(w[i],1))return '';
+  const g=[w[0],w[2],w[28],w[30],w[56],w[58]],l=[w[1],w[27],w[29],w[31],w[57]],avg=x=>x.reduce((a,b)=>a+b,0)/x.length;
+  const off=(avg(g)-avg(l))/2;let s='',par='',err=0;
+  for(let k=0;k<12;k++){
+    const left=k<6,at=left?3+k*4:32+(k-6)*4,r=eanDigit(w.slice(at,at+4),!left,off);
+    if(r.e>1.5)return '';
+    if(!left&&r.rev)return '';
+    err+=r.e;s+=r.d;if(left)par+=r.rev?'G':'L';
+  }
+  if(err>10)return '';
+  const f=EAN_FIRST.indexOf(par);return f<0?'':f+s;
+}
+/* the first pass follows faint bars, the second passes over scratches and thin print */
+const eanLine=a=>eanScan(eanEdges(a,.12))||eanScan(eanEdges(a,.4));
+function eanScan(e){
+  for(let i=0;i+59<e.length;i++){
+    if(!e[i].dark)continue;
+    const w=[];for(let k=0;k<59;k++)w.push(e[i+k+1].x-e[i+k].x);
+    for(const r of [w,[...w].reverse()]){const c=eanRuns(r);if(eanOk(c))return c}
+  }
+  return '';
+}
+/* px: RGBA. Two lines must agree */
+function eanRead(px,W,H){
+  const seen={};
+  for(const tall of [false,true]){
+    const len=tall?H:W,n=tall?W:H,step=Math.max(6,Math.floor(n/40));
+    for(let r=step;r<n-2;r+=step){
+      const a=new Float32Array(len);
+      for(let i=0;i<len;i++){let v=0;for(let j=-1;j<2;j++){const o=4*(tall?i*W+r+j:(r+j)*W+i);v+=px[o]*.3+px[o+1]*.59+px[o+2]*.11}a[i]=v/3}
+      const c=eanLine(a);if(c&&(seen[c]=(seen[c]||0)+1)>1)return c;
+    }
+  }
+  return '';
+}
+
+/* what openBD, the free Japanese book database, knows about an ISBN. Only the number is sent */
+const isbn13=t=>{
+  const c=String(t||'').normalize('NFKC').toUpperCase().replace(/[^\dX]/g,'');
+  if(/^\d{9}[\dX]$/.test(c)&&[...c].reduce((n,x,i)=>n+(x==='X'?10:+x)*(10-i),0)%11===0){const h='978'+c.slice(0,9);return h+(10-[...h].reduce((n,x,i)=>n+x*(i%2?3:1),0)%10)%10}
+  return eanOk(c)?c:'';
+};
+/* library style to everyday style: no subtitle or reading, the volume stays */
+function tidyTitle(t){
+  const all=String(t||'').normalize('NFKC').replace(/\(([^)]*)\)/g,(x,v)=>/^(?:上|中|下|\d{1,3})$/.test(v)?' '+v:'').replace(/\s+/g,' ').trim();
+  const vol=all.match(/[.\s]\s*(上巻?|中巻?|下巻?|(?:第|巻|vol\.?\s*|book\s*)?\d{1,3}巻?)$/i)?.[1]||'';
+  const m=all.split(/\s+[::]\s+|\s*=\s*/)[0].trim()||all;
+  return vol?(m.endsWith(vol)?m.slice(0,-vol.length):m).replace(/[.\s]+$/,'')+' '+vol:m.replace(/\.$/,'');
+}
+const JP=/[぀-ヿ㐀-鿿々]/,KANA=/^[゠-ヿ・＝\s]+$/;
+function tidyName(t){
+  const x=String(t||'').normalize('NFKC').replace(/[／\/].*$/,'').replace(/[\[(（〔].*$/,'').split(/,\s*/).map(v=>v.trim()).filter(v=>v&&!/^(?:ca\.?\s*)?\d{3,4}-?(?:\d{4})?$/.test(v)&&!/^\d{4}-/.test(v));
+  if(!JP.test(x.join('')))return x.length>1?x.slice(1).join(' ')+' '+x[0]:x[0]||'';
+  if(x.length>1&&x.every(v=>KANA.test(v)))return x.slice(1).join('・')+'・'+x[0];
+  return x.join('').replace(/([^\x00-\x7f])\s+(?=[^\x00-\x7f])/g,(m,c)=>c);
+}
+async function bookByIsbn(code){
+  let d;
+  try{const r=await fetch('https://api.openbd.jp/v1/get?isbn='+code,{credentials:'omit',referrerPolicy:'no-referrer',signal:within(10000)});if(!r.ok)throw 0;d=(await r.json())?.[0]}catch(e){throw {code:'offline'}}
+  if(!d)return null;
+  const o=d.onix?.DescriptiveDetail||{},te=[].concat(o.TitleDetail?.TitleElement||[])[0]||{},title=tidyTitle(te.TitleText?.content||d.summary?.title);
+  if(!title)return null;
+  const cs=[].concat(o.Contributor||[]).map(c=>({name:tidyName(c.PersonName?.content||c.PersonName),role:[].concat(c.ContributorRole||[])})).filter(c=>c.name);
+  const wrote=cs.filter(c=>c.role.some(r=>/^A/.test(r))),all=(wrote.length?wrote:cs).map(c=>c.name),latin=all.filter(n=>!JP.test(n));
+  if(!all.length)return {title,author:tidyName(String(d.summary?.author||''))};
+  /* Japanese names next to a foreign author are the translators */
+  if(!latin.length)return {title,author:all.join('、')};
+  const tr=cs.map(c=>c.name).filter(n=>JP.test(n));
+  /* the library writes foreign authors in their own letters; the shop page with the same title and translator has the Japanese spelling */
+  for(const t of tr.slice(0,2)){
+    try{
+      const hit=(await searchCovers(title+' '+t,12,5000)).find(r=>coverScore({title,author:t},r)>0),a=hit?.author.split(/\s*[,&、，]\s*/)[0]||'';
+      if(a&&a!==t&&JP.test(a))return {title,author:a};
+    }catch(e){}
+  }
+  return {title,author:latin.slice(0,2).join('、')};
+}
+
+/* the row in the "add a book" sheets. on: camera open, busy: looking the number up */
+const code={on:false,busy:false,msg:'',bad:false,n:0,stream:null};
+function codeStop(){code.n++;code.on=false;code.busy=false;code.stream?.getTracks().forEach(t=>t.stop());code.stream=null}
+function codeReset(){codeStop();code.msg='';code.bad=false}
+function codeHtml(){
+  if(!onWeb)return '';
+  const note=code.msg?'<p class="gf'+(code.bad?' bad':'')+'">'+esc(code.msg)+'</p>':'';
+  if(code.busy)return '<div class="g"><div class="rw scan"><span class="spin"></span><span class="ti">本の情報を探しています…</span></div></div>';
+  if(!code.on)return '<div class="g"><button class="rw scan" id="codeStart" type="button"><svg aria-hidden="true"><use href="#i-code"/></svg><span class="ti orx">バーコードを読み取る</span></button></div>'+note;
+  return '<div class="g"><div class="cam"><video id="codeV" playsinline muted autoplay></video><i></i></div>'+
+    '<div class="addrow"><input id="codeNum" inputmode="numeric" autocomplete="off" maxlength="20" placeholder="または978からの数字を入力" aria-label="ISBN"><button class="bb" id="codeGo" type="button">探す</button><button class="bb" id="codeStop" type="button">やめる</button></div></div>'+
+    (note||'<p class="gf">本の裏の、978から始まるバーコードを枠に入れます。ぼやけるときは、20cmほど離してください。</p>');
+}
+const codeBox=()=>'<div id="codeBox" aria-live="polite">'+codeHtml()+'</div>';
+function drawCode(){const el=$('codeBox');if(el)el.innerHTML=codeHtml()}
+async function codeStart(){
+  codeReset();code.on=true;const n=code.n;drawCode();
+  let st=null;
+  try{st=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:'environment',width:{ideal:2560},height:{ideal:1440}}})}
+  catch(e){if(code.n===n){code.bad=true;code.msg=(e?.name==='NotAllowedError'?'カメラが許可されていません。':'カメラを使えませんでした。')+'バーコードの下の、978から始まる数字を入れても探せます。';const v=$('codeNum')?.value||'';drawCode();if($('codeNum'))$('codeNum').value=v;document.querySelector('#codeBox .cam')?.remove()}return}
+  const v=$('codeV');
+  if(code.n!==n||!v){st.getTracks().forEach(t=>t.stop());return}
+  code.stream=st;v.srcObject=st;v.play?.().catch(()=>{});
+  /* a little zoom lets the book stay far enough away to be in focus */
+  try{const tk=st.getVideoTracks()[0],z=tk.getCapabilities?.().zoom;if(z&&z.max>=1.5)tk.applyConstraints({advanced:[{zoom:Math.min(2,z.max)}]}).catch(()=>{})}catch(e){}
+  const c=document.createElement('canvas'),g=c.getContext('2d',{willReadFrequently:true});
+  while(code.n===n){
+    if(!v.isConnected||document.hidden){codeStop();drawCode();return}
+    if(v.videoWidth){
+      /* the part of the picture that is shown, a little wider than the frame */
+      const vw=v.videoWidth,vh=v.videoHeight,w=Math.min(vw,vh*1.6),h=w/1.6*.7;
+      c.width=Math.round(w);c.height=Math.round(h);g.drawImage(v,(vw-w)/2,(vh-h)/2,w,h,0,0,c.width,c.height);
+      const r=eanRead(g.getImageData(0,0,c.width,c.height).data,c.width,c.height);
+      if(r){codeFound(r);return}
+    }
+    await nap(90);
+  }
+}
+async function codeFound(isbn){
+  codeStop();code.msg='';code.bad=false;code.busy=true;const n=code.n;
+  const ids=()=>$('wishForm')?['wTitle','wAuthor']:['fTitle','fAuthor'],was=ids().map(i=>$(i)?.value??'');
+  drawCode();
+  let b=null,off=false;
+  try{b=await bookByIsbn(isbn)}catch(e){off=true}
+  if(code.n!==n)return;
+  code.busy=false;
+  if(b){
+    const [ti,au]=ids().map(i=>$(i));
+    if(ti&&ti.value===was[0])ti.value=b.title;
+    if(au&&au.value===was[1])au.value=b.author;
+    const have=bookByTitle(b.title);
+    code.msg=have?'「'+b.title+'」は、もう'+(isReading(have)?'読書中の棚':'本棚')+'にあります。':'入力しました。'+(b.author?'':'著者は分からなかったので、入力してください。')+'違うところがあれば直してください。';
+  }else{code.bad=true;code.msg=off?'本の情報を調べられませんでした。通信を確かめて、もう一度試してください。':'この本の情報は見つかりませんでした。表紙の写真か、手で入力してください。'}
+  drawCode();
+}
+function codeTyped(){
+  const c=isbn13($('codeNum')?.value);if(c){codeFound(c);return}
+  toast('978から始まる13けたの数字を入れてください');
+}
+
 /* ---------- cover photo -> title, author and genre ---------- */
 /* can: this view may send images. The row is hidden where it cannot. */
 const scan={can:false,ctl:null,msg:'',bad:false,author:'',tags:'',wish:false,thumb:''};
-function scanReset(){scan.ctl?.abort();scan.ctl=null;scan.msg='';scan.bad=false;scan.author='';scan.tags='';scan.thumb=''}
+function scanReset(){codeReset();scan.ctl?.abort();scan.ctl=null;scan.msg='';scan.bad=false;scan.author='';scan.tags='';scan.thumb=''}
 function scanHtml(){
   const note=t=>'<p class="gf'+(scan.bad?' bad':'')+'">'+esc(t)+'</p>';
   if(!sample||!scan.can)return scan.msg?note(scan.msg):'';
@@ -675,12 +857,13 @@ function openForm(b,prefill){
   drawForm();
 }
 function drawForm(){
+  if(code.on||code.busy)codeReset();
   const d=draft,tags=allTags(),cur=d.tags.split(/[、,，]/).map(s=>s.trim()),rd=d.status==='reading';
   const title=d.finishing?'読み終えた':d.id?'本を直す':rd?'読み始めた本':'本を登録';
   openSheet(navBar('<button class="bb" type="button" data-close>キャンセル</button>',title,'<button class="bb b" type="submit" form="bookForm">保存</button>')+
   '<form class="msc" id="bookForm">'+
   (d.finishing?'':'<div class="seg" role="group" aria-label="この本は" style="margin:8px 0 14px"><button type="button" data-status="read" aria-pressed="'+!rd+'">読み終えた</button><button type="button" data-status="reading" aria-pressed="'+rd+'">読書中</button></div>')+
-  (d.id||d.pk||d.wishId?'':scanBox())+
+  (d.id||d.pk||d.wishId?'':codeBox()+scanBox())+
   '<div class="g"><div class="rw"><label class="fld"><span>タイトル</span><input id="fTitle" required value="'+esc(d.title)+'" placeholder="例：方舟"></label></div>'+
   '<div class="rw"><label class="fld"><span>著者</span><input id="fAuthor" value="'+esc(d.author)+'"></label></div></div>'+
   '<div class="g" style="margin-top:20px"><div class="rw"><span class="ti">'+(rd?'読み始めた日':'読み終えた日')+'</span><input id="fDate" type="date" value="'+esc(rd?d.started:d.date)+'" aria-label="'+(rd?'読み始めた日':'読み終えた日')+'"></div>'+
@@ -777,8 +960,8 @@ function startReading(title,author,extra){
 function openWishAdd(){
   scanReset();scan.wish=true;
   openSheet(navBar('<button class="bb" type="button" data-close>キャンセル</button>','読みたい本','<button class="bb b" type="submit" form="wishForm">追加</button>')+
-    '<form class="msc" id="wishForm">'+scanBox()+'<div class="g" style="margin-top:8px"><div class="rw"><label class="fld"><span>タイトル</span><input id="wTitle" required></label></div><div class="rw"><label class="fld"><span>著者</span><input id="wAuthor"></label></div></div></form>');
-  setTimeout(()=>$('wTitle')?.focus(),300);
+    '<form class="msc" id="wishForm">'+codeBox()+scanBox()+'<div class="g" style="margin-top:8px"><div class="rw"><label class="fld"><span>タイトル</span><input id="wTitle" required></label></div><div class="rw"><label class="fld"><span>著者</span><input id="wAuthor"></label></div></div></form>');
+  if(!onWeb)setTimeout(()=>$('wTitle')?.focus(),300);
 }
 function openAvoid(){
   if(S.mode==='loading'||(S.mode==='db'&&!S.got.prefs)){toast('設定を読み込んでいます');return}
@@ -1014,7 +1197,10 @@ document.addEventListener('click',e=>{
   else if(ds.past)openPast(ds.past);
   else if(ds.wish)openWish(ds.wish);
   else if('close' in ds)closeSheet();
-  else if(t.id==='scanStop'){scanReset();drawScan()}
+  else if(t.id==='scanStop'){scanReset();drawScan();drawCode()}
+  else if(t.id==='codeStart')codeStart();
+  else if(t.id==='codeStop'){codeReset();drawCode()}
+  else if(t.id==='codeGo')codeTyped();
   else if(ds.status){syncDraft();draft.status=ds.status;drawForm()}
   else if(ds.star){syncDraft();const n=+ds.star;draft.rating=draft.rating===n?0:n;drawForm();$('fStars').querySelector('[data-star="'+n+'"]').focus()}
   else if(ds.mode){syncDraft();draft.mode=ds.mode;drawForm()}
@@ -1087,7 +1273,7 @@ document.addEventListener('error',e=>{if(e.target.matches?.('.sp img'))e.target.
 addEventListener('online',()=>{cvWait=0;if(onWeb)render()});
 sheet.addEventListener('click',e=>{if(e.target===sheet)closeSheet()});
 /* Enter in the add field adds, instead of saving the sheet */
-sheet.addEventListener('keydown',e=>{if(e.target.id==='avoidNew'&&e.key==='Enter'){e.preventDefault();if(!e.isComposing&&e.keyCode!==229)addAvoid()}});
+sheet.addEventListener('keydown',e=>{if(e.target.id==='codeNum'&&e.key==='Enter'){e.preventDefault();codeTyped()}if(e.target.id==='avoidNew'&&e.key==='Enter'){e.preventDefault();if(!e.isComposing&&e.keyCode!==229)addAvoid()}});
 $('q').addEventListener('input',e=>{S.q=e.target.value;renderShelf()});
 const nav=$('nav');
 const onScroll=()=>nav.classList.toggle('sc-ed',scrollY>36);
