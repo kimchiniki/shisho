@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="app-version" content="2026-12-20.1">
+<meta name="app-version" content="2026-12-20.2">
 <meta name="theme-color" content="#f4f3ee" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0e1310" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -282,7 +282,7 @@ let db=null,base='',sample=null;
 const LS='shisho-san-v1';
 /* outside Claude (the GitHub page), Claude is reached through the person's own relay server.
    API_URL: that server's address. The passphrase is typed once and stays on this device. */
-const API_URL='';
+const API_URL='https://shisho-san.shisho-san-worker.workers.dev';
 const LS_API='shisho-san-api',LS_AUTO='shisho-san-auto';
 const onWeb=!window.claude;
 
