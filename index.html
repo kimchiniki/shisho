@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="app-version" content="2026-12-22.1">
+<meta name="app-version" content="2026-12-22.4">
 <meta name="theme-color" content="#f4f3ee" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0e1310" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -72,6 +72,22 @@ button.rw:active{background:var(--press)}
 .web .g .sp,.web .mr .sp{width:40px;height:58px}
 .web .g>*+.rw.ico::before{left:68px}
 .web .sp.big{width:72px;height:104px;font-size:28px}
+
+/* bookshelf: covers standing on boards. One row is --h high, and the boards are painted as its background */
+.finder{display:flex;gap:10px;align-items:flex-start}.finder .srch{flex:1}.finder .seg{flex:none;width:112px}
+.shelf{--wall:light-dark(#ebe2d2,#211a14);--wood:light-dark(#a06c40,#6b4a2f);--edge:light-dark(#7a4d2a,#4a3220);--lip:light-dark(#bd8a5b,#86603f)}
+.shelf{--h:138px;display:grid;grid-template-columns:repeat(auto-fill,70px);justify-content:space-between;grid-auto-rows:var(--h);padding:0 14px;background:linear-gradient(var(--wall) 0 calc(var(--h) - 12px),var(--lip) 0 calc(var(--h) - 10px),var(--wood) 0 calc(var(--h) - 3px),var(--edge) 0) 0 0/100% var(--h)}
+.vol{position:relative;display:flex;align-items:flex-end;justify-content:center;transition:transform .25s var(--ease)}
+.shelf .vol{height:calc(var(--h) - 12px)}
+.vol:active{transform:translateY(-6px)}
+.vol .sp.face{position:relative;z-index:1;width:70px;height:var(--t,102px);border-radius:2px 3px 3px 2px;box-shadow:2px 0 0 #f6efdf,3px 0 0 #b9ab90,5px 1px 5px rgba(40,25,10,.35);place-items:start center;overflow:hidden}
+.face i{font:600 11.5px/1.35 var(--m);font-style:normal;padding:12px 6px 0 9px;text-align:center;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
+.face u{position:absolute;z-index:1;left:0;right:0;bottom:0;height:19px;display:grid;place-items:center;background:#d9ab45;border-top:1px solid #f0d189;color:#3a2608;font:600 12px/1 var(--f);text-decoration:none;letter-spacing:1px}
+.g .vol .sp.face{width:70px;height:var(--t,102px)}
+/* reading now: a paper bookmark stands out between the pages */
+.mark{position:absolute;right:12px;bottom:58px;width:15px;height:62px;border-radius:2px 2px 0 0;background:#b8432f;box-shadow:inset 0 0 0 2px #b8432f,inset 0 0 0 3px rgba(255,236,210,.55)}
+.mark::before{content:"";position:absolute;left:5px;top:6px;width:5px;height:5px;border-radius:50%;background:var(--wall)}
+.mark::after{content:"";position:absolute;left:7px;top:-5px;width:9px;height:14px;border:2px solid light-dark(#8a5a33,#c79b6c);border-left-color:transparent;border-bottom-color:transparent;border-radius:0 9px 0 0}
 
 /* choosing a cover */
 .cvs{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:16px 12px;margin-top:20px}
@@ -224,14 +240,12 @@ label.scan:active{background:var(--press)}
   <section class="calc" id="rec" aria-live="polite"></section>
   <button class="pb" id="addBig" type="button"><svg><use href="#i-plus"/></svg>本を登録</button>
 
-  <h2 class="gh"><span>読書中</span></h2>
-  <div class="g" id="reading"></div>
-
   <h2 class="gh"><span>本棚</span><span id="count"></span></h2>
-  <div class="srch"><svg><use href="#i-search"/></svg><input id="q" type="search" placeholder="タイトル・著者・感想で探す" aria-label="本棚を検索"></div>
+  <div class="finder"><div class="srch"><svg><use href="#i-search"/></svg><input id="q" type="search" placeholder="本や感想を探す" aria-label="タイトル・著者・感想で本棚を検索"></div>
+  <div class="seg" role="group" aria-label="本棚の見せ方"><button type="button" data-look="shelf">棚</button><button type="button" data-look="list">一覧</button></div></div>
   <div class="tags" id="tagChips"></div>
   <div class="g" id="list"></div>
-  <div class="board" aria-hidden="true"></div>
+  <div class="board" id="board" aria-hidden="true"></div>
 
   <h2 class="gh"><span>読みたい本</span></h2>
   <div class="g" id="wish"></div>
@@ -261,14 +275,24 @@ label.scan:active{background:var(--press)}
 
 <script>
 {
+/* q: novels, k: books of knowledge. Answers keep their own key, so changing the kind loses nothing */
 const QS=[
   ['q1','いちばん心に残った場面やことばは？'],
   ['q2','読む前と後で、変わった考えや気持ちは？'],
-  ['q3','好きだった登場人物、または著者の考えは？ その理由も'],
+  ['q3','好きだった登場人物は？ その理由も'],
   ['q4','合わなかったところ、物足りなかったところは？'],
   ['q5','どんな気分のとき、誰にすすめたい本？'],
   ['q6','読み終えて、次はどんな本が読みたくなった？']
 ];
+const KS=[
+  ['k1','いちばん「へえ」と思ったことは？'],
+  ['k2','読む前と後で、ものの見方が変わったことは？'],
+  ['k3','誰かに話したくなったことを、自分のことばで言うと？'],
+  ['k4','納得できなかったところ、難しかったところは？'],
+  ['k5','自分の暮らしや仕事、ほかの本とつながったことは？'],
+  ['k6','もっと知りたくなったことは？']
+];
+const asks=kind=>kind==='knowledge'?KS:QS,allAsks=kind=>kind==='knowledge'?[...KS,...QS]:[...QS,...KS];
 /* genres the person can rule out. note: what the name covers, told to Claude */
 const AVOID=[
   ['知識・実用',[['自己啓発','成功法則、習慣術、仕事術、生き方を説くエッセイも含む'],['ビジネス書','経営、マーケティング、働き方、投資の本も含む'],['実用・ハウツー','やり方や手順を教える本'],['エッセイ'],['政治・経済'],['歴史'],['科学'],['心理学'],['哲学・思想'],['宗教・スピリチュアル']]],
@@ -303,7 +327,9 @@ const first=t=>esc([...String(t||'本')][0]);
 const key=t=>String(t||'').normalize('NFC').replace(/\s/g,'');
 
 const S={books:{},wish:{},recs:{},prefs:{},got:{},fresh:{},mode:'loading',tag:'',q:'',busy:false,step:'',recErr:'',autoTried:false,showAll:false};
-const SHELF_N=5;
+const SHELF_N=5,FACE_N=12;
+const LS_LOOK='shisho-san-look';
+try{S.look=localStorage.getItem(LS_LOOK)==='list'?'list':'shelf'}catch(e){S.look='shelf'}
 let db=null,base='',sample=null;
 const LS='shisho-san-v1';
 /* outside Claude (the GitHub page), Claude is reached through the person's own relay server.
@@ -356,9 +382,11 @@ const isReading=b=>b.status==='reading';
 const shelved=b=>b.shelvedAt||b.at||0;
 const booksSorted=()=>Object.values(S.books).filter(b=>!isReading(b)).sort((a,b)=>shelved(b)-shelved(a));
 const readingSorted=()=>Object.values(S.books).filter(isReading).sort((a,b)=>(b.started||'').localeCompare(a.started||'')||(b.at||0)-(a.at||0));
+/* chosen by the person, or known from the recommendation it came from */
+const kindOf=b=>b.kind||(pastPicks().find(p=>p.kind&&sameBook(p,b))?.kind==='knowledge'?'knowledge':'novel');
 const reviewText=b=>{
   if(!b.review)return '';
-  if(b.review.mode==='q')return QS.map(([k,q])=>b.review.answers?.[k]?q+'\n'+b.review.answers[k]:'').filter(Boolean).join('\n\n');
+  if(b.review.mode==='q')return allAsks(b.kind).map(([k,q])=>b.review.answers?.[k]?q+'\n'+b.review.answers[k]:'').filter(Boolean).join('\n\n');
   return b.review.text||'';
 };
 const allTags=()=>{const m={};for(const b of Object.values(S.books))for(const t of b.tags||[])m[t]=(m[t]||0)+1;return Object.keys(m).sort((a,b)=>m[b]-m[a])};
@@ -565,7 +593,7 @@ function renderApi(){
   if(!onWeb)return;
   $('apiBox').innerHTML='<div class="g" style="margin-top:20px"><button class="rw" id="apiOpen" type="button"><span class="ti"><b>司書さんとの接続</b><small>'+(sample?'接続の設定ずみ':'まだつながっていません')+'</small></span>'+chev+'</button></div><p class="gf">おすすめと表紙の読み取りに使います。つながなくても、記録はすべて使えます。</p>';
 }
-function render(){renderAvoid();renderApi();renderStatus();renderRec();renderReading();renderShelf();renderWish();renderPast();lookForCovers()}
+function render(){renderAvoid();renderApi();renderStatus();renderRec();renderShelf();renderWish();renderPast();lookForCovers()}
 
 function renderStatus(){
   const n=booksSorted().length,r=readingSorted().length;
@@ -581,7 +609,7 @@ function renderRec(){
   if(r&&r.picks?.length){
     const row=(q,i)=>{const st=pickState(q);return '<button class="mr'+(st==='nope'?' dim':'')+'" type="button" data-pk="'+esc(mk)+'|'+i+'">'+spine(q)+'<span><b>'+esc(q.title)+'</b><small>'+esc(q.author)+'</small></span>'+(st?'<em class="rx rx-'+st+'">'+RX[st]+'</em>':'')+chev+'</button>'};
     const all=r.picks.map((q,i)=>[q,i]);
-    const groups=r.picks.some(q=>q.kind)?[['小説',all.filter(([q])=>q.kind==='novel')],['知識がつく本',all.filter(([q])=>q.kind!=='novel')]]:[['',all]];
+    const groups=r.picks.some(q=>q.kind)?[['小説',all.filter(([q])=>q.kind==='novel')],['教養書',all.filter(([q])=>q.kind!=='novel')]]:[['',all]];
     el.innerHTML=head+(r.greeting?'<p class="greet">'+esc(r.greeting)+'</p>':'')+(moodText(r.mood)?'<p class="gl" style="margin:0">気分：'+esc(moodText(r.mood))+'</p>':'')+
       groups.filter(([,xs])=>xs.length).map(([label,xs])=>(label?'<p class="gl">'+label+'</p>':'')+'<div class="more">'+xs.map(([q,i])=>row(q,i)).join('')+'</div>').join('')+
       (S.recErr?'<p class="err">'+esc(S.recErr)+'</p>':'')+
@@ -590,30 +618,27 @@ function renderRec(){
   }
   if(!n){el.innerHTML=head+'<p class="cbig">まだ本棚が空です</p><p class="cl">読んだ本を登録すると、司書さんがその感想を読んで、毎月おすすめを選びます。</p>';return}
   if(S.mode==='loading'){el.innerHTML=head+'<p class="cl"><span class="spin"></span>本棚を開いています…</p>';return}
-  el.innerHTML=head+'<p class="cbig">今月はまだ選んでいません</p><p class="cl">'+esc(sample?n+'冊の記録から、小説3冊と知識がつく本3冊を選びます。':onWeb?'下の「司書さんとの接続」で合言葉を入れると、おすすめを選べるようになります。':'この画面からは司書さんを呼べません。Claudeにログインした状態で開いてください。')+'</p>'+
+  el.innerHTML=head+'<p class="cbig">今月はまだ選んでいません</p><p class="cl">'+esc(sample?n+'冊の記録から、小説3冊と教養書3冊を選びます。':onWeb?'下の「司書さんとの接続」で合言葉を入れると、おすすめを選べるようになります。':'この画面からは司書さんを呼べません。Claudeにログインした状態で開いてください。')+'</p>'+
     (S.recErr?'<p class="err">'+esc(S.recErr)+'</p>':'')+
     (sample?'<button class="pb" id="ask" type="button">今月のおすすめをもらう</button>':onWeb?'<button class="pb" id="apiOpen2" type="button">司書さんとつなぐ</button>':'');
 }
 
-function renderReading(){
-  const rs=readingSorted();
-  $('reading').innerHTML=rs.map(b=>'<div class="rw ico">'+spine(b)+'<button class="ti" type="button" data-open="'+esc(b.id)+'"><b>'+esc(b.title)+'</b><small>'+esc([b.author,b.started?b.started.slice(5).replace('-','/').replace(/^0/,'').replace('/0','/')+'から':''].filter(Boolean).join('・'))+'</small></button>'+
-    '<span class="acc"><button class="bb" type="button" data-finish="'+esc(b.id)+'">読み終えた</button></span></div>').join('')+
-    '<button class="rw" id="readingAdd" type="button"><span class="ti orx">読み始めた本を追加</span></button>';
-}
-
+/* a cover facing front. Without a picture, the title is printed on the cloth. Heights differ a little from book to book */
+const face=(b,band)=>'<span class="sp face" style="background:'+color(b)+';--t:'+(isReading(b)?96:98+hash(b.title)%4*3)+'px" aria-hidden="true"'+(onWeb?' data-ck="'+esc(coverKey(b))+'"':'')+'><i>'+esc(b.title)+'</i>'+(band?'<u>★5</u>':'')+coverImg(b)+'</span>';
 function renderShelf(){
   const tags=allTags();
   $('tagChips').innerHTML=tags.length?'<button class="tg" data-tag="" aria-pressed="'+(!S.tag)+'" type="button">すべて</button>'+tags.map(t=>'<button class="tg" data-tag="'+esc(t)+'" aria-pressed="'+(S.tag===t)+'" type="button">'+esc(t)+'</button>').join(''):'';
   $('tagChips').hidden=!tags.length;
-  const q=S.q.trim().toLowerCase(),all=booksSorted();
+  const q=S.q.trim().toLowerCase(),all=[...readingSorted(),...booksSorted()];
   const bs=all.filter(b=>(!S.tag||(b.tags||[]).includes(S.tag))&&(!q||(b.title+' '+b.author+' '+reviewText(b)+' '+(b.tags||[]).join(' ')).toLowerCase().includes(q)));
-  const filtering=!!(S.tag||q),shown=filtering||S.showAll?bs:bs.slice(0,SHELF_N),rest=bs.length-SHELF_N;
-  $('list').innerHTML=(bs.length?shown.map(b=>'<button class="rw ico" data-open="'+esc(b.id)+'" type="button">'+spine(b)+
-    '<span class="ti"><b>'+esc(b.title)+'</b><small>'+esc([b.author,fmtD(b.date)].filter(Boolean).join('・'))+'</small></span><span class="acc">'+stars(b.rating)+chev+'</span></button>').join(''):
-    '<p class="empty">'+(all.length?'条件に合う本はありません':'読んだ本がここに並びます')+'</p>')+
+  const filtering=!!(S.tag||q),stand=S.look!=='list'&&!filtering&&bs.length>0,N=stand?FACE_N:SHELF_N,shown=filtering||S.showAll?bs:bs.slice(0,N),rest=bs.length-N;
+  document.querySelectorAll('[data-look]').forEach(b=>b.setAttribute('aria-pressed',(b.dataset.look==='list')===(S.look==='list')));
+  $('board').hidden=stand;
+  $('list').innerHTML=(stand?'<div class="shelf">'+shown.map(b=>'<button class="vol" type="button" data-open="'+esc(b.id)+'" aria-label="'+esc(b.title+(isReading(b)?' 読書中':b.rating?' 星'+b.rating:''))+'">'+(isReading(b)?'<span class="mark" aria-hidden="true"></span>':'')+face(b,b.rating===5)+'</button>').join('')+'</div>':bs.length?shown.map(b=>'<button class="rw ico" data-open="'+esc(b.id)+'" type="button">'+spine(b)+
+    '<span class="ti"><b>'+esc(b.title)+'</b><small>'+esc([b.author,fmtD(b.date)].filter(Boolean).join('・'))+'</small></span><span class="acc">'+(isReading(b)?'読書中':stars(b.rating))+chev+'</span></button>').join(''):
+    '<p class="empty">'+(all.length?'条件に合う本はありません':'読んだ本と読書中の本が、ここに並びます')+'</p>')+
     (!filtering&&unrated().length?'<button class="rw" id="rateOpen" type="button"><span class="ti orx">★をまとめてつける（あと'+unrated().length+'冊）</span></button>':'')+
-    (!filtering&&rest>0?'<button class="rw" id="shelfMore" type="button" aria-expanded="'+S.showAll+'"><span class="ti orx">'+(S.showAll?'新しい'+SHELF_N+'冊だけ表示':'すべて表示（あと'+rest+'冊）')+'</span></button>':'');
+    (!filtering&&rest>0?'<button class="rw" id="shelfMore" type="button" aria-expanded="'+S.showAll+'"><span class="ti orx">'+(S.showAll?'新しい'+N+'冊だけ表示':'すべて表示（あと'+rest+'冊）')+'</span></button>':'');
 }
 
 function renderWish(){
@@ -805,7 +830,7 @@ async function codeFound(isbn){
     if(ti&&ti.value===was[0])ti.value=b.title;
     if(au&&au.value===was[1])au.value=b.author;
     const have=onShelf(b);
-    code.msg=have?'「'+b.title+'」は、もう'+(isReading(have)?'読書中の棚':'本棚')+'にあります。':'入力しました。'+(b.author?'':'著者は分からなかったので、入力してください。')+'違うところがあれば直してください。';
+    code.msg=have?'「'+b.title+'」は、もう本棚にあります'+(isReading(have)?'（読書中）':'')+'。':'入力しました。'+(b.author?'':'著者は分からなかったので、入力してください。')+'違うところがあれば直してください。';
   }else{code.bad=true;code.msg=off?'本の情報を調べられませんでした。通信を確かめて、もう一度試してください。':'この本の情報は見つかりませんでした。表紙の写真か、手で入力してください。'}
   drawCode();
 }
@@ -901,12 +926,14 @@ function openForm(b,prefill){
   const src=b||prefill||{};scanReset();scan.wish=false;
   draft={id:b?.id||null,title:src.title||'',author:src.author||'',status:prefill?.status||(b&&isReading(b)?'reading':'read'),
     date:b?b.date||'':today(),started:b?.started||today(),rating:b?.rating||0,tags:(b?.tags||[]).join('、'),
-    mode:b?.review?.mode||'free',text:b?.review?.text||'',answers:{...(b?.review?.answers||{})},wishId:prefill?.wishId||null,pk:prefill?.pk||null,finishing:!!prefill?.finishing};
+    kind:kindOf(b||src),mode:b?.review?.mode||'free',text:b?.review?.text||'',answers:{...(b?.review?.answers||{})},wishId:prefill?.wishId||null,pk:prefill?.pk||null,finishing:!!prefill?.finishing};
   if(draft.finishing&&!draft.date)draft.date=today();
   drawForm();
 }
 function drawForm(){
   if(code.on||code.busy)codeReset();
+  /* drawn again after each tap, so the place on the page is kept */
+  const top=$('bookForm')?.scrollTop||0;
   const d=draft,tags=allTags(),cur=d.tags.split(/[、,，]/).map(s=>s.trim()),rd=d.status==='reading';
   const title=d.finishing?'読み終えた':d.id?'本を直す':rd?'読み始めた本':'本を登録';
   openSheet(navBar('<button class="bb" type="button" data-close>キャンセル</button>',title,'<button class="bb b" type="submit" form="bookForm">保存</button>')+
@@ -922,9 +949,10 @@ function drawForm(){
   '<h3 class="gh" style="margin-top:24px">'+(rd?'メモ・途中の感想':'感想')+'</h3>'+
   '<div class="seg" role="group" aria-label="感想の書き方" style="margin-bottom:10px"><button type="button" data-mode="free" aria-pressed="'+(d.mode==='free')+'">自由に書く</button><button type="button" data-mode="q" aria-pressed="'+(d.mode==='q')+'">質問に答える</button></div>'+
   (d.mode==='free'?'<div class="g"><textarea class="tx" id="fText" aria-label="感想" placeholder="'+(rd?'気になったページや、ここまでの気持ち。':'思ったことを、そのまま。')+'">'+esc(d.text)+'</textarea></div>':
-    '<div class="g">'+QS.map(([k,q])=>'<div class="qa"><label for="fq_'+k+'">'+esc(q)+'</label><textarea id="fq_'+k+'" data-q="'+k+'" rows="2">'+esc(d.answers[k]||'')+'</textarea></div>').join('')+'</div><p class="gf">答えたい質問だけで大丈夫です。</p>')+
+    '<div class="seg" role="group" aria-label="本の種類" style="margin-bottom:10px"><button type="button" data-kind="novel" aria-pressed="'+(d.kind!=='knowledge')+'">小説</button><button type="button" data-kind="knowledge" aria-pressed="'+(d.kind==='knowledge')+'">教養書</button></div><div class="g">'+asks(d.kind).map(([k,q])=>'<div class="qa"><label for="fq_'+k+'">'+esc(q)+'</label><textarea id="fq_'+k+'" data-q="'+k+'" rows="2">'+esc(d.answers[k]||'')+'</textarea></div>').join('')+'</div><p class="gf">答えたい質問だけで大丈夫です。</p>')+
   (d.id&&!d.finishing?'<div class="g" style="margin-top:28px"><button class="rw dz" id="delBtn" type="button">この本を消す</button></div>':'')+
   '</form>');
+  $('bookForm').scrollTop=top;
 }
 function syncDraft(){
   if(!draft||!$('bookForm'))return;
@@ -939,17 +967,18 @@ function saveForm(){
   syncDraft();const d=draft;
   if(!d.title.trim()){toast('タイトルを入れてください');$('fTitle').focus();return}
   const id=d.id||newId(),old=S.books[id],rd=d.status==='reading';
-  const answers={};for(const [k] of QS)if((d.answers[k]||'').trim())answers[k]=d.answers[k].trim();
+  const answers={};for(const [k] of allAsks())if((d.answers[k]||'').trim())answers[k]=d.answers[k].trim();
   const book={id,title:d.title.trim(),author:d.author.trim(),date:rd?'':d.date,rating:rd?0:d.rating||0,
     tags:d.tags.split(/[、,，]/).map(s=>s.trim()).filter(Boolean),
     review:{mode:d.mode,text:d.text.trim(),answers},at:old?.at||Date.now(),updated:Date.now()};
+  if(d.mode==='q'||old?.kind)book.kind=d.kind==='knowledge'?'knowledge':'novel';
   if(rd){book.status='reading';book.started=d.started||today()}else if(old?.started||d.finishing)book.started=old?.started||'';
   if(!rd)book.shelvedAt=old&&!isReading(old)?old.shelvedAt||old.at||Date.now():Date.now();
   if(onWeb){if(old)moveCover(coverKey(old),coverKey(book));keepScan(book)}
   put('books',id,book);
   const w=d.wishId?S.wish[d.wishId]:onWish(book);if(w)put('wish',w.id,null);
   if(d.pk)setReaction(d.pk,rd?'reading':'read');
-  const msg=rd?'読書中の棚に入れました':d.finishing||(old&&isReading(old))?'読み終えた本を本棚に入れました':old?'直しました':'本棚に入れました';
+  const msg=rd?'読書中の本として本棚に入れました':d.finishing||(old&&isReading(old))?'読み終えた本を本棚に入れました':old?'直しました':'本棚に入れました';
   closeSheet();toast(msg);
 }
 const unrated=()=>booksSorted().filter(b=>!b.rating);
@@ -969,7 +998,7 @@ function rate(box,n){
 function openView(id){
   const b=S.books[id];if(!b)return;draft=null;
   const rv=b.review||{},rd=isReading(b);
-  const body=rv.mode==='q'?QS.filter(([k])=>rv.answers?.[k]).map(([k,q])=>'<div class="qa"><label>'+esc(q)+'</label><p class="rv" style="padding:0">'+esc(rv.answers[k])+'</p></div>').join(''):(rv.text?'<p class="rv">'+esc(rv.text)+'</p>':'');
+  const body=rv.mode==='q'?allAsks(b.kind).filter(([k])=>rv.answers?.[k]).map(([k,q])=>'<div class="qa"><label>'+esc(q)+'</label><p class="rv" style="padding:0">'+esc(rv.answers[k])+'</p></div>').join(''):(rv.text?'<p class="rv">'+esc(rv.text)+'</p>':'');
   const sub=[b.author,rd?(b.started?fmtD(b.started)+'から読書中':'読書中'):(b.date?fmtD(b.date)+' 読了':'')].filter(Boolean).join('・');
   openSheet(navBar(closeBtn,'','<button class="bb b" type="button" data-edit="'+esc(b.id)+'">直す</button>')+
     '<div class="msc">'+bookHead(b,sub)+
@@ -988,12 +1017,12 @@ function toggleWhy(pk,w){
 function openPick(pk){
   const g=getPick(pk);if(!g)return;const p=g.p,st=pickState(p);
   const act=(a,label,on,dz)=>'<button class="rw'+(dz?' dz':'')+'" type="button" data-act="'+a+'" data-pkey="'+esc(pk)+'"'+(on?' aria-pressed="true"':'')+'><span class="ti'+(dz?'':' orx')+'">'+label+'</span>'+(on?'<svg class="chk"><use href="#i-check"/></svg>':'')+'</button>';
-  openSheet(navBar(closeBtn,p.kind==='novel'?'小説のおすすめ':p.kind?'知識がつく本':'おすすめ','')+
+  openSheet(navBar(closeBtn,p.kind==='novel'?'小説のおすすめ':p.kind?'教養書のおすすめ':'おすすめ','')+
     '<div class="msc">'+bookHead(p,p.author+(g.mk!==monthKey()?'・'+monthLabel(g.mk):''))+
     (p.reason||p.because?'<div class="g" style="margin-top:20px">'+(p.reason?'<p class="rv">'+esc(p.reason)+'</p>':'')+(p.because?'<div class="rw"><span class="ti" style="color:var(--sub);font-size:15px">きっかけ：'+esc(p.because)+'</span></div>':'')+'</div>':'')+
     (p.checked==='web'&&/^https:\/\//.test(p.url||'')?'<div class="g" style="margin-top:20px"><a class="rw" style="text-decoration:none" href="'+esc(p.url)+'" target="_blank" rel="noopener noreferrer"><span class="ti orx">確かめたページを見る</span>'+chev+'</a></div>':
     p.checked==='no'?'<p class="gf" style="margin-top:20px">この本が実在するか、ネットでは確かめられませんでした。探す前に書名を確かめてください。</p>':'')+
-    (st==='read'||st==='reading'?'<p class="gf" style="margin-top:20px">この本は'+(st==='read'?'本棚':'読書中の棚')+'に入っています。</p>':
+    (st==='read'||st==='reading'?'<p class="gf" style="margin-top:20px">この本は'+(st==='read'?'本棚に入っています':'読書中です')+'。</p>':
     '<h3 class="gh">この本は</h3><div class="g">'+act('want','読みたい',st==='want')+act('reading','読み始める',false)+act('read','もう読んだ',false)+act('nope','ピンとこない',st==='nope')+'</div>'+
     (st==='nope'?'<h3 class="gh">どこが合わなかった？（任意）</h3><div class="chips pick" id="whyBox" style="margin:0 4px">'+WHY.map(w=>'<button class="tg" type="button" data-why="'+w+'" data-pkey="'+esc(pk)+'" aria-pressed="'+(p.why||[]).includes(w)+'">'+w+'</button>').join('')+'</div>':'')+
     '<p class="gf">「ピンとこない」にすると、次から似た方向の本を避けます。理由を選ぶと、合わなかった点だけを避けます。</p>')+(appleRow(p)?'<div class="g" style="margin-top:20px">'+appleRow(p)+'</div>':'')+'</div>');
@@ -1043,7 +1072,7 @@ function startReading(title,author,extra){
   const ex=onShelf({title,author});if(ex){toast('もう棚に入っています');return}
   const id=newId();put('books',id,{id,title,author:author||'',status:'reading',started:today(),date:'',rating:0,tags:[],review:{mode:'free',text:'',answers:{}},at:Date.now(),updated:Date.now(),...(extra||{})});
   const w=onWish({title,author});if(w)put('wish',w.id,null);
-  toast('読書中の棚に入れました');
+  toast('読書中の本として本棚に入れました');
 }
 function openWishAdd(){
   scanReset();scan.wish=true;
@@ -1289,7 +1318,6 @@ document.addEventListener('click',e=>{
   const t=e.target.closest('button');if(!t)return;
   const ds=t.dataset;
   if(t.id==='addBtn'||t.id==='addBig')openForm();
-  else if(t.id==='readingAdd')openForm(null,{status:'reading'});
   else if(t.id==='ask')openMood(true);
   else if(t.id==='moodOpen')openMood(false);
   else if(t.id==='moodSave'){keepMood();closeSheet();toast('次に選ぶときに使います')}
@@ -1311,7 +1339,8 @@ document.addEventListener('click',e=>{
   else if(t.id==='codeStop'){codeReset();drawCode()}
   else if(t.id==='codeGo')codeTyped();
   else if(ds.status){syncDraft();draft.status=ds.status;drawForm()}
-  else if(ds.star){syncDraft();const n=+ds.star;draft.rating=draft.rating===n?0:n;drawForm();$('fStars').querySelector('[data-star="'+n+'"]').focus()}
+  else if(ds.star){syncDraft();const n=+ds.star;draft.rating=draft.rating===n?0:n;drawForm();$('fStars').querySelector('[data-star="'+n+'"]').focus({preventScroll:true})}
+  else if(ds.kind){syncDraft();draft.kind=ds.kind;drawForm()}
   else if(ds.mode){syncDraft();draft.mode=ds.mode;drawForm()}
   else if(ds.addtag){syncDraft();let cur=draft.tags.split(/[、,，]/).map(s=>s.trim()).filter(Boolean);cur=cur.includes(ds.addtag)?cur.filter(x=>x!==ds.addtag):[...cur,ds.addtag];draft.tags=cur.join('、');drawForm()}
   else if(t.id==='delBtn'){
@@ -1329,6 +1358,7 @@ document.addEventListener('click',e=>{
   else if(ds.wstart){const w=S.wish[ds.wstart];if(w){startReading(w.title,w.author);closeSheet()}}
   else if(ds.wdel){put('wish',ds.wdel,null);closeSheet();toast('外しました')}
   else if(ds.read){const w=S.wish[ds.read];if(w)openForm(null,{title:w.title,author:w.author,wishId:w.id,status:'read'})}
+  else if(ds.look){S.look=ds.look;S.showAll=false;try{localStorage.setItem(LS_LOOK,ds.look)}catch(e){}renderShelf()}
   else if(t.id==='shelfMore'){const top=S.showAll;S.showAll=!S.showAll;renderShelf();if(top)$('list').scrollIntoView({block:'nearest'})}
   else if(t.id==='wishAdd')openWishAdd();
   else if(t.id==='apiOpen'||t.id==='apiOpen2')openApi();
