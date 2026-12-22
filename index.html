@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="app-version" content="2026-12-21.3">
+<meta name="app-version" content="2026-12-22.1">
 <meta name="theme-color" content="#f4f3ee" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0e1310" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -157,6 +157,7 @@ label.fld input::placeholder,textarea::placeholder{color:var(--chev)}
 .stars{display:flex;gap:2px;margin-left:auto}
 .stars button{width:40px;height:40px;font-size:26px;color:var(--chev);display:grid;place-items:center}
 .stars button.on{color:var(--br)}
+.rate{flex-wrap:wrap}.rate .ti{flex:1 1 100%}.rate .stars{margin:0 0 4px -8px}
 .seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);background:var(--fill);border-radius:9px;padding:2px;gap:2px}
 .seg button{min-height:32px;border-radius:7px;font-size:13px;font-weight:500;text-align:center}
 .seg button[aria-pressed=true]{background:light-dark(#fff,#636366);font-weight:600;box-shadow:0 3px 8px rgba(0,0,0,.12),0 3px 1px rgba(0,0,0,.04)}
@@ -242,6 +243,7 @@ label.scan:active{background:var(--press)}
   <h2 class="gh"><span>おすすめの設定</span></h2>
   <div class="g">
     <button class="rw" id="avoidOpen" type="button"><span class="ti"><b>おすすめしない本</b><small id="avoidNow"></small></span><svg class="chev"><use href="#i-chev"/></svg></button>
+    <button class="rw" id="moodOpen" type="button"><span class="ti"><b>次のおすすめの気分</b><small id="moodNow"></small></span><svg class="chev"><use href="#i-chev"/></svg></button>
   </div>
   <div id="apiBox"></div>
 
@@ -362,13 +364,57 @@ const reviewText=b=>{
 const allTags=()=>{const m={};for(const b of Object.values(S.books))for(const t of b.tags||[])m[t]=(m[t]||0)+1;return Object.keys(m).sort((a,b)=>m[b]-m[a])};
 const color=b=>COLORS[hash((b.title||'')+(b.author||''))%COLORS.length];
 const spine=(b,big)=>'<span class="sp'+(big?' big':'')+'" style="background:'+color(b)+'" aria-hidden="true"'+(onWeb?' data-ck="'+esc(coverKey(b))+'"':'')+'>'+first(b.title)+coverImg(b)+'</span>';
-const bookByTitle=t=>Object.values(S.books).find(b=>key(b.title)===key(t));
-const wishByTitle=t=>Object.values(S.wish).find(w=>key(w.title)===key(t));
+/* The same book is often written differently: with or without a subtitle, 上・下, 文庫. a, b: {title, author}.
+   A shorter title counts only when the longer one goes on after a space or a mark, and the authors do not disagree.
+   any: 上 and 下 count as one book (used for what must not be recommended) */
+const EDITION=/^(?:\s*[(\[【〔](?:文庫|新書|単行本|新装版|新版|完訳|完全版|決定版|愛蔵版)[)\]】〕]\s*|\s*(?:文庫版?|新書|単行本|新装版|新版|完訳|完全版|決定版|愛蔵版)\s+)/;
+const VOL=/[\s(\[・、,]+(上|中|下)(?:巻)?(?:\s*[・、,\/&~-]?\s*(中|下)(?:巻)?)?(?:\s*[・、,\/&~-]?\s*(下)(?:巻)?)?(?=$|[\s)\]:])/;
+const LATER=/^(?:\d{1,3}(?:巻|$)|第?\d+巻|(?:book|vol|part)\d|i{2,3}$|iv$|続|外伝|番外|完結|スピンオフ)/;
+const flat=s=>s.replace(/[\s\p{P}\p{S}]/gu,'');
+function titleParts(t){
+  const s=String(t||'').normalize('NFKC').toLowerCase().replace(EDITION,'').trim(),m=s.match(VOL);
+  return {s:(m&&m.index>0?s.slice(0,m.index):s).trim(),vol:m&&m.index>0?m.slice(1).filter(Boolean):[]};
+}
+/* does long begin with all of short, and then go on as a subtitle? */
+function hasSub(long,short){
+  const k=flat(short);if(k.length<2)return false;
+  let got='',i=0;const cs=[...long];
+  while(i<cs.length&&got.length<k.length)got+=flat(cs[i++]);
+  if(got!==k)return false;
+  const rest=cs.slice(i).join('');
+  return /^[\s\p{P}\p{S}]/u.test(rest)&&!!flat(rest)&&!LATER.test(flat(rest));
+}
+const names=a=>String(a||'').normalize('NFKC').toLowerCase().replace(/[(\[（〔].*?[)\]）〕]/g,'').split(/[、,;&\/]|\s+と\s+/).flatMap(n=>[n,...n.split('・')]).map(flat).filter(n=>n.length>1);
+/* 1 same, -1 different, 0 cannot tell (one is missing, or written in another alphabet) */
+function sameAuthor(a,b){
+  const x=names(a),y=names(b);if(!x.length||!y.length)return 0;
+  if(x.some(n=>y.includes(n)))return 1;
+  return /[぀-ヿ㐀-鿿]/.test(x.join(''))===/[぀-ヿ㐀-鿿]/.test(y.join(''))?-1:0;
+}
+function sameBook(a,b,any){
+  if(!a?.title||!b?.title)return false;
+  if(key(a.title)===key(b.title)||(any&&titleKey(a.title)===titleKey(b.title)))return true;
+  const x=titleParts(a.title),y=titleParts(b.title);
+  if(!any&&x.vol.length&&y.vol.length&&!x.vol.some(v=>y.vol.includes(v)))return false;
+  const fx=flat(x.s),fy=flat(y.s);if(!fx||!fy)return false;
+  if(fx===fy)return true;
+  const who=sameAuthor(a.author,b.author);
+  if(who<0||(!who&&Math.min(fx.length,fy.length)<5))return false;
+  return hasSub(x.s,y.s)||hasSub(y.s,x.s);
+}
+/* an exact title wins over a loose match */
+const findBook=(xs,p)=>xs.find(x=>key(x.title)===key(p.title))||xs.find(x=>sameBook(x,p));
+const onShelf=p=>findBook(Object.values(S.books),p);
+const onWish=p=>findBook(Object.values(S.wish),p);
 /* where a recommended book stands now: what is on the shelf wins over what was tapped */
-const pickState=p=>{const b=bookByTitle(p.title);if(b)return isReading(b)?'reading':'read';if(wishByTitle(p.title))return 'want';return p.reaction==='nope'?'nope':''};
+const pickState=p=>{const b=onShelf(p);if(b)return isReading(b)?'reading':'read';if(onWish(p))return 'want';return p.reaction==='nope'?'nope':''};
+const WHY=['重そう','難しそう','長そう','題材に興味がない','雰囲気が合わない','今の気分ではない'];
+const whyOf=p=>p.reaction==='nope'&&Array.isArray(p.why)&&p.why.length?{why:p.why}:{};
 const RX={want:'読みたい',reading:'読書中',read:'読んだ',nope:'ピンとこない'};
 
 /* until the person chooses, the first set applies; an empty choice means nothing is ruled out */
+const MOODS=['軽めに読みたい','じっくり読みたい','短い本','泣ける','元気が出る','驚きたい','静かな話','新しいことを知りたい','初めての著者'];
+const moodText=m=>[...(m?.on||[]),m?.text||''].filter(Boolean).join('、');
 const avoidList=()=>{const a=S.prefs.main?.avoid;return Array.isArray(a)?a.map(String).filter(Boolean):AVOID_FIRST};
 
 /* ---------- covers (GitHub page only) ----------
@@ -514,7 +560,7 @@ async function photoCover(file){
 }
 
 /* ---------- render ---------- */
-function renderAvoid(){const a=avoidList();$('avoidNow').textContent=S.mode==='loading'||(S.mode==='db'&&!S.got.prefs)?'読み込んでいます…':a.length?a.join('、'):'なし'}
+function renderAvoid(){$('moodNow').textContent=moodText(S.prefs.mood)||'おまかせ';const a=avoidList();$('avoidNow').textContent=S.mode==='loading'||(S.mode==='db'&&!S.got.prefs)?'読み込んでいます…':a.length?a.join('、'):'なし'}
 function renderApi(){
   if(!onWeb)return;
   $('apiBox').innerHTML='<div class="g" style="margin-top:20px"><button class="rw" id="apiOpen" type="button"><span class="ti"><b>司書さんとの接続</b><small>'+(sample?'接続の設定ずみ':'まだつながっていません')+'</small></span>'+chev+'</button></div><p class="gf">おすすめと表紙の読み取りに使います。つながなくても、記録はすべて使えます。</p>';
@@ -536,7 +582,7 @@ function renderRec(){
     const row=(q,i)=>{const st=pickState(q);return '<button class="mr'+(st==='nope'?' dim':'')+'" type="button" data-pk="'+esc(mk)+'|'+i+'">'+spine(q)+'<span><b>'+esc(q.title)+'</b><small>'+esc(q.author)+'</small></span>'+(st?'<em class="rx rx-'+st+'">'+RX[st]+'</em>':'')+chev+'</button>'};
     const all=r.picks.map((q,i)=>[q,i]);
     const groups=r.picks.some(q=>q.kind)?[['小説',all.filter(([q])=>q.kind==='novel')],['知識がつく本',all.filter(([q])=>q.kind!=='novel')]]:[['',all]];
-    el.innerHTML=head+(r.greeting?'<p class="greet">'+esc(r.greeting)+'</p>':'')+
+    el.innerHTML=head+(r.greeting?'<p class="greet">'+esc(r.greeting)+'</p>':'')+(moodText(r.mood)?'<p class="gl" style="margin:0">気分：'+esc(moodText(r.mood))+'</p>':'')+
       groups.filter(([,xs])=>xs.length).map(([label,xs])=>(label?'<p class="gl">'+label+'</p>':'')+'<div class="more">'+xs.map(([q,i])=>row(q,i)).join('')+'</div>').join('')+
       (S.recErr?'<p class="err">'+esc(S.recErr)+'</p>':'')+
       (sample?'<button class="redo" id="redo" type="button">選び直してもらう</button>':'');
@@ -566,6 +612,7 @@ function renderShelf(){
   $('list').innerHTML=(bs.length?shown.map(b=>'<button class="rw ico" data-open="'+esc(b.id)+'" type="button">'+spine(b)+
     '<span class="ti"><b>'+esc(b.title)+'</b><small>'+esc([b.author,fmtD(b.date)].filter(Boolean).join('・'))+'</small></span><span class="acc">'+stars(b.rating)+chev+'</span></button>').join(''):
     '<p class="empty">'+(all.length?'条件に合う本はありません':'読んだ本がここに並びます')+'</p>')+
+    (!filtering&&unrated().length?'<button class="rw" id="rateOpen" type="button"><span class="ti orx">★をまとめてつける（あと'+unrated().length+'冊）</span></button>':'')+
     (!filtering&&rest>0?'<button class="rw" id="shelfMore" type="button" aria-expanded="'+S.showAll+'"><span class="ti orx">'+(S.showAll?'新しい'+SHELF_N+'冊だけ表示':'すべて表示（あと'+rest+'冊）')+'</span></button>':'');
 }
 
@@ -586,8 +633,10 @@ const sheet=$('sheet');
 let draft=null;
 /* the open "books not to recommend" sheet: {on: chosen names, own: names the person added} */
 let avoid=null;
+/* the open mood choices: {on: chosen, text: own words} */
+let mood=null;
 function openSheet(html,small){sheet.classList.toggle('small',!!small);$('sheetBody').innerHTML=html;if(!sheet.open)sheet.showModal();$('sheetBody').querySelector('.msc')?.scrollTo(0,0)}
-function closeSheet(){draft=null;avoid=null;cover=null;scanReset();sheet.close()}
+function closeSheet(){draft=null;avoid=null;mood=null;cover=null;scanReset();sheet.close()}
 const navBar=(l,t,r)=>'<div class="mnav"><span class="l">'+l+'</span><span class="t">'+esc(t)+'</span><span class="r">'+r+'</span></div>';
 const closeBtn='<button class="bb" type="button" data-close>閉じる</button>';
 const bookHead=(b,sub)=>'<div class="pk" style="margin:8px 4px 0">'+spine(b,1)+'<div><h2 class="vt">'+esc(b.title)+'</h2><p class="vm">'+esc(sub)+'</p></div></div>';
@@ -755,7 +804,7 @@ async function codeFound(isbn){
     const [ti,au]=ids().map(i=>$(i));
     if(ti&&ti.value===was[0])ti.value=b.title;
     if(au&&au.value===was[1])au.value=b.author;
-    const have=bookByTitle(b.title);
+    const have=onShelf(b);
     code.msg=have?'「'+b.title+'」は、もう'+(isReading(have)?'読書中の棚':'本棚')+'にあります。':'入力しました。'+(b.author?'':'著者は分からなかったので、入力してください。')+'違うところがあれば直してください。';
   }else{code.bad=true;code.msg=off?'本の情報を調べられませんでした。通信を確かめて、もう一度試してください。':'この本の情報は見つかりませんでした。表紙の写真か、手で入力してください。'}
   drawCode();
@@ -898,10 +947,24 @@ function saveForm(){
   if(!rd)book.shelvedAt=old&&!isReading(old)?old.shelvedAt||old.at||Date.now():Date.now();
   if(onWeb){if(old)moveCover(coverKey(old),coverKey(book));keepScan(book)}
   put('books',id,book);
-  const w=d.wishId?S.wish[d.wishId]:wishByTitle(book.title);if(w)put('wish',w.id,null);
+  const w=d.wishId?S.wish[d.wishId]:onWish(book);if(w)put('wish',w.id,null);
   if(d.pk)setReaction(d.pk,rd?'reading':'read');
   const msg=rd?'読書中の棚に入れました':d.finishing||(old&&isReading(old))?'読み終えた本を本棚に入れました':old?'直しました':'本棚に入れました';
   closeSheet();toast(msg);
+}
+const unrated=()=>booksSorted().filter(b=>!b.rating);
+/* the books without stars, one after another. Each tap is saved at once; a rated book stays in the list so it can be put right */
+function openRate(){
+  const bs=unrated();if(!bs.length)return;
+  openSheet(navBar('','★をつける','<button class="bb b" type="button" data-close>完了</button>')+
+    '<div class="msc"><p class="gf" style="margin:8px 4px 12px;font-size:15px">★をタップすると、その場で保存します。覚えている本だけで大丈夫です。</p><div class="g">'+
+    bs.map(b=>'<div class="rw rate"><span class="ti"><b>'+esc(b.title)+'</b><small>'+esc(b.author)+'</small></span>'+rateStars(b)+'</div>').join('')+'</div></div>');
+}
+const rateStars=b=>'<span class="stars" data-rates="'+esc(b.id)+'" role="group" aria-label="'+esc(b.title)+'の評価">'+[1,2,3,4,5].map(i=>'<button type="button" data-rate="'+i+'" class="'+(i<=(b.rating||0)?'on':'')+'" aria-label="星'+i+'つ" aria-pressed="'+(i===b.rating)+'">★</button>').join('')+'</span>';
+function rate(box,n){
+  const b=S.books[box.dataset.rates];if(!b)return;
+  const nb={...b,rating:b.rating===n?0:n,updated:Date.now()};put('books',b.id,nb);
+  const t=document.createElement('div');t.innerHTML=rateStars(nb);const el=t.firstChild;box.replaceWith(el);el.querySelector('[data-rate="'+n+'"]').focus();
 }
 function openView(id){
   const b=S.books[id];if(!b)return;draft=null;
@@ -916,7 +979,12 @@ function openView(id){
     '<h3 class="gh">'+(rd?'メモ・途中の感想':'感想')+(rv.mode==='q'?'（質問に答える）':'')+'</h3><div class="g">'+(body||'<p class="empty">'+(rd?'メモはまだありません':'感想はまだありません')+'</p>')+'</div>'+coverRows(b,'books')+'</div>');
 }
 function getPick(pk){const [mk,i]=String(pk).split('|');const r=S.recs[mk];return r?.picks?.[+i]?{r,mk,i:+i,p:r.picks[+i]}:null}
-function setReaction(pk,rx){const g=getPick(pk);if(!g)return;const picks=g.r.picks.map((q,j)=>j===g.i?{...q,reaction:rx}:q);put('recs',g.mk,{...g.r,picks})}
+function setReaction(pk,rx){const g=getPick(pk);if(!g)return;const picks=g.r.picks.map((q,j)=>j===g.i?{...q,reaction:rx,why:[]}:q);put('recs',g.mk,{...g.r,picks})}
+function toggleWhy(pk,w){
+  const g=getPick(pk);if(!g||g.p.reaction!=='nope')return;
+  const cur=g.p.why||[],why=cur.includes(w)?cur.filter(x=>x!==w):[...cur,w];
+  put('recs',g.mk,{...g.r,picks:g.r.picks.map((q,j)=>j===g.i?{...q,why}:q)});
+}
 function openPick(pk){
   const g=getPick(pk);if(!g)return;const p=g.p,st=pickState(p);
   const act=(a,label,on,dz)=>'<button class="rw'+(dz?' dz':'')+'" type="button" data-act="'+a+'" data-pkey="'+esc(pk)+'"'+(on?' aria-pressed="true"':'')+'><span class="ti'+(dz?'':' orx')+'">'+label+'</span>'+(on?'<svg class="chk"><use href="#i-check"/></svg>':'')+'</button>';
@@ -927,7 +995,26 @@ function openPick(pk){
     p.checked==='no'?'<p class="gf" style="margin-top:20px">この本が実在するか、ネットでは確かめられませんでした。探す前に書名を確かめてください。</p>':'')+
     (st==='read'||st==='reading'?'<p class="gf" style="margin-top:20px">この本は'+(st==='read'?'本棚':'読書中の棚')+'に入っています。</p>':
     '<h3 class="gh">この本は</h3><div class="g">'+act('want','読みたい',st==='want')+act('reading','読み始める',false)+act('read','もう読んだ',false)+act('nope','ピンとこない',st==='nope')+'</div>'+
-    '<p class="gf">「ピンとこない」にすると、来月から似た方向の本を避けます。</p>')+(appleRow(p)?'<div class="g" style="margin-top:20px">'+appleRow(p)+'</div>':'')+'</div>');
+    (st==='nope'?'<h3 class="gh">どこが合わなかった？（任意）</h3><div class="chips pick" id="whyBox" style="margin:0 4px">'+WHY.map(w=>'<button class="tg" type="button" data-why="'+w+'" data-pkey="'+esc(pk)+'" aria-pressed="'+(p.why||[]).includes(w)+'">'+w+'</button>').join('')+'</div>':'')+
+    '<p class="gf">「ピンとこない」にすると、次から似た方向の本を避けます。理由を選ぶと、合わなかった点だけを避けます。</p>')+(appleRow(p)?'<div class="g" style="margin-top:20px">'+appleRow(p)+'</div>':'')+'</div>');
+}
+/* the mood waits in prefs until the next choosing, automatic or not, and is cleared once used */
+function moodHtml(m){
+  mood={on:[...(m?.on||[])],text:m?.text||''};
+  return '<div class="chips pick" style="margin:0 4px">'+MOODS.map(x=>'<button class="tg" type="button" data-mood="'+x+'" aria-pressed="'+mood.on.includes(x)+'">'+x+'</button>').join('')+'</div>'+
+    '<div class="g" style="margin-top:14px"><div class="addrow"><input id="moodText" maxlength="100" value="'+esc(mood.text)+'" placeholder="例：海が出てくる話がいい" aria-label="どんな本が読みたいか"></div></div>';
+}
+function keepMood(){
+  if(!mood)return;
+  const text=($('moodText')?.value||'').trim(),on=MOODS.filter(x=>mood.on.includes(x));
+  if(on.length||text)put('prefs','mood',{id:'mood',on,text,updated:Date.now()});else if(S.prefs.mood)put('prefs','mood',null);
+}
+function openMood(go){
+  if(S.mode==='loading'||(S.mode==='db'&&!S.got.prefs)){toast('設定を読み込んでいます');return}
+  if(go&&(!sample||S.busy))return;
+  openSheet(navBar('<button class="bb" type="button" data-close>キャンセル</button>','いまの気分',go?'':'<button class="bb b" id="moodSave" type="button">保存</button>')+
+    '<div class="msc"><p class="gf" style="margin:8px 4px 14px;font-size:15px">'+(go?'読みたい本の希望があれば選んでください。何も選ばなくても大丈夫です。':'次におすすめを選ぶときに、1回だけ使います。')+'</p>'+moodHtml(S.prefs.mood)+
+    (go?'<button class="pb" id="moodGo" type="button">おすすめを選んでもらう</button>':'')+'</div>');
 }
 /* choosing again replaces what is on the screen, and on the GitHub page it costs money */
 function openRedo(){
@@ -935,7 +1022,8 @@ function openRedo(){
   openSheet(navBar('<button class="bb" type="button" data-close>やめる</button>','選び直しますか？','')+
     '<div class="msc"><ul class="ask"><li>いま出ている'+ps.length+'冊は、新しいおすすめに入れ替わります。元には戻せません。</li><li>気になる本は、先に開いて「読みたい」を押しておくと、読みたい本に残ります。</li>'+
     (onWeb?'<li>1回で30〜40円ほどのAPI料金がかかり、数分かかります。</li>':'')+'</ul>'+
-    '<button class="pb" id="redoGo" type="button">選び直してもらう</button></div>',1);
+    '<h3 class="gh">いまの気分（任意）</h3>'+moodHtml(S.prefs.mood||S.recs[monthKey()]?.mood)+
+    '<button class="pb" id="redoGo" type="button">選び直してもらう</button></div>');
 }
 function openPast(k){
   const r=S.recs[k];if(!r)return;
@@ -952,9 +1040,9 @@ function openWish(id){
     '<div class="g" style="margin-top:20px"><button class="rw" type="button" data-read="'+esc(id)+'"><span class="ti orx">もう読んだ（本棚に登録）</span></button><button class="rw dz" type="button" data-wdel="'+esc(id)+'">読みたい本から外す</button></div>'+coverRows(w,'wish')+'</div>');
 }
 function startReading(title,author,extra){
-  const ex=bookByTitle(title);if(ex){toast('もう棚に入っています');return}
+  const ex=onShelf({title,author});if(ex){toast('もう棚に入っています');return}
   const id=newId();put('books',id,{id,title,author:author||'',status:'reading',started:today(),date:'',rating:0,tags:[],review:{mode:'free',text:'',answers:{}},at:Date.now(),updated:Date.now(),...(extra||{})});
-  const w=wishByTitle(title);if(w)put('wish',w.id,null);
+  const w=onWish({title,author});if(w)put('wish',w.id,null);
   toast('読書中の棚に入れました');
 }
 function openWishAdd(){
@@ -1023,7 +1111,7 @@ function openImport(){
 
 /* ---------- recommendation ---------- */
 /* what Claude is shown has a ceiling, however long the shelf gets; what it must not pick again is checked here against everything */
-const SEND={recent:30,loved:20,poor:5,nope:30,liked:20,skip:100};
+const SEND={recent:30,loved:20,poor:5,nope:30,liked:20,wish:20,skip:100};
 /* n items spread evenly over the years, so no period drops out */
 const spread=(xs,n)=>xs.length<=n?xs:Array.from({length:n},(_,i)=>xs[Math.round(i*(xs.length-1)/(n-1))]);
 function shelfToSend(){
@@ -1035,15 +1123,15 @@ function shelfToSend(){
 /* looser than key(): width, marks and a volume at the end do not make it another book */
 const titleKey=t=>{const k=String(t||'').normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]/gu,'');return k.replace(/(上巻?|中巻?|下巻?|上下巻?|第?\d+巻)$/,'')||k};
 const pastPicks=()=>Object.keys(S.recs).sort().reverse().flatMap(k=>[...(S.recs[k].picks||[]),...(S.recs[k].prev||[]).slice().reverse()]);
-/* every title that must not be recommended, newest first */
-const takenTitles=()=>[...readingSorted(),...Object.values(S.wish).sort((a,b)=>(b.at||0)-(a.at||0)),...pastPicks(),...booksSorted()].map(b=>b.title).filter(Boolean);
+/* every book that must not be recommended, newest first */
+const takenBooks=()=>[...readingSorted(),...Object.values(S.wish).sort((a,b)=>(b.at||0)-(a.at||0)),...pastPicks(),...booksSorted()].filter(b=>b.title);
 /* newest first; dislikes have their own room, so they are not pushed out by the rest */
 function feedback(){
   const out=[],seen=new Set();let nope=0,liked=0;
   for(const p of pastPicks()){
     const st=p.title?pickState(p):'';if(!st||seen.has(key(p.title)))continue;seen.add(key(p.title));
     if(st==='nope'?++nope>SEND.nope:++liked>SEND.liked)continue;
-    out.push({タイトル:p.title,著者:p.author,反応:{want:'読みたい本に入れた（興味あり）',reading:'読み始めた（興味あり）',read:'読んだ',nope:'ピンとこないと言われた（興味なし）'}[st]});
+    out.push({タイトル:p.title,著者:p.author,反応:{want:'読みたい本に入れた（興味あり）',reading:'読み始めた（興味あり）',read:'読んだ',nope:'ピンとこないと言われた（興味なし）'}[st],...(st==='nope'&&p.why?.length?{理由:p.why.join('、')}:{})});
   }
   return out;
 }
@@ -1084,16 +1172,18 @@ async function checkPicks(ps){
 async function askRec(auto){
   if(!sample||S.busy)return;
   if(S.mode==='db'&&!S.got.prefs){toast('設定を読み込んでいます。少し待ってから押してください');return}
+  const wanted=S.prefs.mood||null,now=new Date();
   const notes=Object.fromEntries(AVOID.flatMap(([,xs])=>xs)),ng=avoidList();
   const {recent,old:older}=shelfToSend();if(!recent.length)return;
   S.busy=true;S.step='';S.recErr='';renderRec();
-  const record=n=>b=>({タイトル:b.title,著者:b.author,読了:b.date,評価:b.rating?b.rating+'/5':'なし',タグ:(b.tags||[]).join('、'),感想:reviewText(b).slice(0,n)});
-  const records=recent.map(record(700)),oldRecords=older.map(record(250));
+  const record=n=>b=>({タイトル:b.title,著者:b.author,読了:b.date,評価:b.rating?b.rating+'/5':'まだつけていない',タグ:(b.tags||[]).join('、'),感想:reviewText(b).slice(0,n)});
+  const records=recent.map(record(1200)),oldRecords=older.map(record(250));
   const reading=readingSorted().map(b=>({タイトル:b.title,著者:b.author,メモ:reviewText(b).slice(0,300)}));
-  const fb=feedback();
-  const shown=new Set([...recent,...older,...readingSorted()].map(b=>titleKey(b.title)).concat(fb.map(f=>titleKey(f.タイトル))));
-  const taken=takenTitles(),skip=[...new Map(taken.map(t=>[titleKey(t),t])).entries()].filter(([k])=>!shown.has(k)).map(([,t])=>t).slice(0,SEND.skip);
-  const prompt=`あなたは町の図書館で長く働いている、穏やかで本にくわしい司書です。ひとりの利用者の読書記録を読み、今月のおすすめを選んでください。利用者はこの中から次に読む本を選ぶので、選ぶための候補として出してください。
+  const fb=feedback(),told=new Set(fb.map(f=>titleKey(f.タイトル)));
+  const wishes=Object.values(S.wish).sort((a,b)=>(b.at||0)-(a.at||0)).filter(w=>w.title&&!told.has(titleKey(w.title))).slice(0,SEND.wish).map(w=>({タイトル:w.title,著者:w.author||''}));
+  const shown=new Set([...recent,...older,...readingSorted()].map(b=>titleKey(b.title)).concat([...fb,...wishes].map(f=>titleKey(f.タイトル))));
+  const taken=takenBooks(),skip=[...new Map(taken.map(b=>[titleKey(b.title),b.title])).entries()].filter(([k])=>!shown.has(k)).map(([,t])=>t).slice(0,SEND.skip);
+  const prompt=`あなたは町の図書館で長く働いている、穏やかで本にくわしい司書です。ひとりの利用者の読書記録を読み、今月のおすすめを選んでください。利用者はこの中から次に読む本を選ぶので、選ぶための候補として出してください。いまは${now.getFullYear()}年${now.getMonth()+1}月です。
 
 選ぶ本
 - 小説を3冊（kind は "novel"）
@@ -1104,12 +1194,20 @@ ${ng.length?`絶対に守ること
 ${ng.map(n=>'  - '+n+(notes[n]?'（'+notes[n]+'）':'')).join('\n')}
 - これを守ると3冊そろわない枠は、冊数を減らしてよい。
 
+`:''}${moodText(wanted)?`今月の希望（利用者がいまの気分で選んだもの）
+- ${moodText(wanted)}
+- 記録から分かる好みの範囲で、この希望に合う本を優先する。知識の本にも、合う範囲で生かす。「絶対に守ること」があれば、そちらが先。
+- どの本がどう希望に合うのかを、reason に短く入れる。
+
 `:''}決まりごと
 - 実在し、日本語で読める本だけを選ぶ。書名と著者名は正確に。自信のない本は選ばない。
-- 読書記録の本、いま読んでいる本、下の「ほかに選ばない本」にある本は選ばない。
-- 評価が高い本と、感想で心が動いたと書いてある部分を重く見る。合わなかったと書いてある点は避ける。${older.length?`
+- 読書記録の本、いま読んでいる本、読みたい本、おすすめへの反応にある本、下の「ほかに選ばない本」にある本は選ばない。副題や上下巻、文庫版などの違いだけなら同じ本とみなす。
+- 評価が高い本と、感想で心が動いたと書いてある部分を重く見る。合わなかったと書いてある点は避ける。
+- 評価が「まだつけていない」本は、好きとも嫌いとも決めつけない。読んだという事実だけを手がかりにする。
+- 感想にある、ページ番号と「〜」で終わる書き出しは、心に残った箇所の目印。続きの文章を推測して書かない。
+- 「読みたい本」は、利用者が自分で選んだもの。いま興味がある方向として重く見る。${older.length?`
 - 「前に読んだ本」は、古い記録から評価の高い本と低い本を抜き出したもの。昔からの好みとして、最近の記録と合わせて考える。`:''}
-- 「これまでのおすすめへの反応」を生かす。興味ありの本の方向は好みとして重く見る。ピンとこないと言われた本と、同じ方向・同じ雰囲気の本は避ける。
+- 「これまでのおすすめへの反応」を生かす。興味ありの本の方向は好みとして重く見る。ピンとこないと言われた本は、理由があればその点が当てはまる本を避け、ほかの点まで嫌いだと決めつけない。理由が「今の気分ではない」だけなら、今回だけ控える。理由がなければ、同じ方向・同じ雰囲気の本を避ける。
 - 同じ枠の3冊は、少しずつ違う方向の本にする。
 - reason は1〜2文で短く。記録のどの本の、感想のどこから選んだかが分かるように、です・ます調でやさしく書く。
 - because には、選ぶきっかけになった記録の本のタイトルを書く。
@@ -1124,7 +1222,10 @@ ${fb.length?JSON.stringify(fb,null,1):'まだありません'}
 いま読んでいる本：
 ${reading.length?JSON.stringify(reading,null,1):'なし'}
 
-ほかに選ばない本（すすめたことがある本、読みたい本、前に読んだ本）：
+読みたい本（自分で追加したもの）：
+${wishes.length?JSON.stringify(wishes):'なし'}
+
+ほかに選ばない本（すすめたことがある本、前に読んだ本など）：
 ${skip.length?JSON.stringify(skip):'なし'}
 
 読書記録（新しい順）：
@@ -1135,10 +1236,10 @@ ${JSON.stringify(oldRecords)}`:''}`;
   try{
     const v=await sample.json(prompt,{modelTier:'default'});
     const tidy=x=>(Array.isArray(x?.picks)?x.picks:[]).filter(p=>p&&p.title).slice(0,6).map(p=>({kind:p.kind==='novel'?'novel':'knowledge',title:String(p.title),author:String(p.author||''),reason:String(p.reason||''),because:String(p.because||'')}));
-    const used=new Set(taken.map(titleKey)),fresh=p=>{const k=titleKey(p.title);return !used.has(k)&&!!used.add(k)};
+    const used=[...taken],isUsed=p=>used.some(b=>sameBook(b,p,true)),fresh=p=>!isUsed(p)&&!!used.push(p);
     const step=t=>{S.step=t;renderRec()};
     /* a corrected title can turn out to be a book already on the shelf, so that is checked again afterwards */
-    const sift=async xs=>{step('書名と著者をネットで確かめています…');return (await checkPicks(xs.filter(p=>!used.has(titleKey(p.title))))).filter(fresh)};
+    const sift=async xs=>{step('書名と著者をネットで確かめています…');return (await checkPicks(xs.filter(p=>!isUsed(p)))).filter(fresh)};
     const got=tidy(v);let picks=await sift(got);
     if(picks.length<got.length){
       /* already read, recommended before, or not a real book: ask once for that many others. If this fails, the rest still stands */
@@ -1159,9 +1260,11 @@ ${JSON.stringify(oldRecords)}`:''}`;
     /* an automatic pick never replaces picks that arrived while it was choosing (another device, or added from Claude) */
     if(auto&&old){S.busy=false;renderRec();return}
     /* keep this month's earlier picks and how they were answered, so choosing again still learns from them */
-    const prev=old?[...(old.prev||[]),...(old.picks||[]).map(p=>({kind:p.kind,title:p.title,author:p.author,reaction:pickState(p)||p.reaction||''}))]:[];
+    const prev=old?[...(old.prev||[]),...(old.picks||[]).map(p=>({kind:p.kind,title:p.title,author:p.author,reaction:pickState(p)||p.reaction||'',...whyOf(p)}))]:[];
     S.busy=false;
-    await put('recs',mk,{month:mk,made:fmtD(today()),greeting:String(v.greeting||''),picks,...(prev.length?{prev}:{})});
+    await put('recs',mk,{month:mk,made:fmtD(today()),greeting:String(v.greeting||''),picks,...(wanted?{mood:{on:wanted.on||[],text:wanted.text||''}}:{}),...(prev.length?{prev}:{})});
+    /* used once; a mood set while it was choosing is kept for the next time */
+    if(wanted&&S.prefs.mood?.updated===wanted.updated)put('prefs','mood',null);
   }catch(e){
     S.busy=false;
     S.recErr=API_ERR[e?.code]?API_ERR[e.code]:e?.code==='not_granted'?'司書さんを呼ぶことが許可されませんでした。':e?.code==='rate_limited'?'いまは混み合っています。少し時間をおいてもう一度押してください。':'うまく選べませんでした。もう一度押してください。';
@@ -1187,9 +1290,15 @@ document.addEventListener('click',e=>{
   const ds=t.dataset;
   if(t.id==='addBtn'||t.id==='addBig')openForm();
   else if(t.id==='readingAdd')openForm(null,{status:'reading'});
-  else if(t.id==='ask')askRec(false);
+  else if(t.id==='ask')openMood(true);
+  else if(t.id==='moodOpen')openMood(false);
+  else if(t.id==='moodSave'){keepMood();closeSheet();toast('次に選ぶときに使います')}
+  else if(ds.mood){const x=ds.mood,on=mood.on.includes(x);mood.on=on?mood.on.filter(y=>y!==x):[...mood.on,x];t.setAttribute('aria-pressed',!on)}
+  else if(ds.why){const on=t.getAttribute('aria-pressed')==='true';toggleWhy(ds.pkey,ds.why);t.setAttribute('aria-pressed',!on)}
+  else if(t.id==='rateOpen')openRate();
+  else if(ds.rate)rate(t.closest('[data-rates]'),+ds.rate);
   else if(t.id==='redo')openRedo();
-  else if(t.id==='redoGo'){closeSheet();askRec(false)}
+  else if(t.id==='redoGo'||t.id==='moodGo'){keepMood();closeSheet();askRec(false)}
   else if(ds.open)openView(ds.open);
   else if(ds.edit)openForm(S.books[ds.edit]);
   else if(ds.finish){const b=S.books[ds.finish];if(b){openForm(b,{status:'read',finishing:true});draft.status='read';draft.date=today();drawForm()}}
@@ -1212,10 +1321,10 @@ document.addEventListener('click',e=>{
   else if(ds.tag!==undefined&&t.classList.contains('tg')&&t.closest('#tagChips')){S.tag=ds.tag;renderShelf()}
   else if(ds.act){
     const g=getPick(ds.pkey);if(!g)return;const p=g.p;
-    if(ds.act==='want'){const w=wishByTitle(p.title);if(w){put('wish',w.id,null);setReaction(ds.pkey,'');toast('読みたい本から外しました')}else{const id=newId();put('wish',id,{id,title:p.title,author:p.author,reason:p.reason,from:monthLabel(g.mk),at:Date.now()});setReaction(ds.pkey,'want');toast('読みたい本に入れました')}openPick(ds.pkey)}
+    if(ds.act==='want'){const w=onWish(p);if(w){put('wish',w.id,null);setReaction(ds.pkey,'');toast('読みたい本から外しました')}else{const id=newId();put('wish',id,{id,title:p.title,author:p.author,reason:p.reason,from:monthLabel(g.mk),at:Date.now()});setReaction(ds.pkey,'want');toast('読みたい本に入れました')}openPick(ds.pkey)}
     else if(ds.act==='reading'){startReading(p.title,p.author);setReaction(ds.pkey,'reading');closeSheet()}
     else if(ds.act==='read')openForm(null,{title:p.title,author:p.author,pk:ds.pkey,status:'read'});
-    else if(ds.act==='nope'){const on=pickState(p)==='nope';const w=wishByTitle(p.title);if(w&&!on)put('wish',w.id,null);setReaction(ds.pkey,on?'':'nope');if(!on)toast('来月から似た本を避けます');openPick(ds.pkey)}
+    else if(ds.act==='nope'){const on=pickState(p)==='nope';const w=onWish(p);if(w&&!on)put('wish',w.id,null);setReaction(ds.pkey,on?'':'nope');if(!on)toast('次から似た本を避けます');openPick(ds.pkey);if(!on)$('whyBox')?.scrollIntoView({block:'end'})}
   }
   else if(ds.wstart){const w=S.wish[ds.wstart];if(w){startReading(w.title,w.author);closeSheet()}}
   else if(ds.wdel){put('wish',ds.wdel,null);closeSheet();toast('外しました')}
@@ -1254,11 +1363,11 @@ sheet.addEventListener('submit',e=>{
       const same=[b.title,...(b.aka||[])].map(key).map(k=>byTitle[k]).find(Boolean);
       const {aka,...rest}=b;const id=same||String(b.id);put('books',id,{...rest,id});n++}
     for(const w of o.wish||[])if(w?.id&&w.title)put('wish',String(w.id),w);
-    for(const x of o.prefs||[])if(x?.id==='main'&&Array.isArray(x.avoid))put('prefs','main',x);
+    for(const x of o.prefs||[])if(x?.id==='main'&&Array.isArray(x.avoid))put('prefs','main',x);else if(x?.id==='mood'&&Array.isArray(x.on))put('prefs','mood',x);
     for(const r of o.recs||[])if(r?.month){
       /* a month that already has picks keeps them as earlier picks, so nothing recommended is forgotten */
       const mk=String(r.month),ex=S.recs[mk],have=new Set((r.picks||[]).map(p=>key(p.title)));
-      const moved=ex&&ex.made!==r.made?(ex.picks||[]).filter(p=>!have.has(key(p.title))).map(p=>({kind:p.kind,title:p.title,author:p.author,reaction:pickState(p)||p.reaction||''})):[];
+      const moved=ex&&ex.made!==r.made?(ex.picks||[]).filter(p=>!have.has(key(p.title))).map(p=>({kind:p.kind,title:p.title,author:p.author,reaction:pickState(p)||p.reaction||'',...whyOf(p)})):[];
       const prev=[...(ex?.prev||[]),...(r.prev||[]),...moved];
       put('recs',mk,{...r,...(prev.length?{prev}:{})});
     }
@@ -1266,7 +1375,7 @@ sheet.addEventListener('submit',e=>{
     closeSheet();toast([n?n+'冊':'',(o.recs||[]).length?'おすすめ':''].filter(Boolean).join('と')+'を読み込みました');
   }
 });
-sheet.addEventListener('close',()=>{draft=null;avoid=null;cover=null;scanReset()});
+sheet.addEventListener('close',()=>{draft=null;avoid=null;mood=null;cover=null;scanReset()});
 sheet.addEventListener('change',e=>{if(e.target.id==='scanFile'&&e.target.files[0])runScan(e.target.files[0]);else if(e.target.id==='cvFile'&&e.target.files[0])photoCover(e.target.files[0])});
 /* a picture that cannot load (no connection, or gone) gives way to the plain spine */
 document.addEventListener('error',e=>{if(e.target.matches?.('.sp img'))e.target.remove()},true);
