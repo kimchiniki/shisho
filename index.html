@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="app-version" content="2026-12-22.4">
+<meta name="app-version" content="2026-12-22.5">
 <meta name="theme-color" content="#f4f3ee" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0e1310" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -80,6 +80,11 @@ button.rw:active{background:var(--press)}
 .vol{position:relative;display:flex;align-items:flex-end;justify-content:center;transition:transform .25s var(--ease)}
 .shelf .vol{height:calc(var(--h) - 12px)}
 .vol:active{transform:translateY(-6px)}
+.shelf{position:relative}.vol{-webkit-touch-callout:none}.vol img{pointer-events:none}
+.vol.held{opacity:.25;transform:none}
+.ghost{position:fixed;left:0;top:0;z-index:80;width:70px;height:126px;pointer-events:none;transition:none;filter:drop-shadow(0 12px 12px rgba(30,20,10,.45))}
+.ghost .sp.face{width:70px;height:var(--t,102px)}
+.web .g .vol.ghost .sp{width:70px}
 .vol .sp.face{position:relative;z-index:1;width:70px;height:var(--t,102px);border-radius:2px 3px 3px 2px;box-shadow:2px 0 0 #f6efdf,3px 0 0 #b9ab90,5px 1px 5px rgba(40,25,10,.35);place-items:start center;overflow:hidden}
 .face i{font:600 11.5px/1.35 var(--m);font-style:normal;padding:12px 6px 0 9px;text-align:center;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
 .face u{position:absolute;z-index:1;left:0;right:0;bottom:0;height:19px;display:grid;place-items:center;background:#d9ab45;border-top:1px solid #f0d189;color:#3a2608;font:600 12px/1 var(--f);text-decoration:none;letter-spacing:1px}
@@ -246,6 +251,7 @@ label.scan:active{background:var(--press)}
   <div class="tags" id="tagChips"></div>
   <div class="g" id="list"></div>
   <div class="board" id="board" aria-hidden="true"></div>
+  <p class="gf" id="shelfTip" hidden>本を長押しすると、そのまま好きな場所へ動かせます。</p>
 
   <h2 class="gh"><span>読みたい本</span></h2>
   <div class="g" id="wish"></div>
@@ -625,21 +631,94 @@ function renderRec(){
 
 /* a cover facing front. Without a picture, the title is printed on the cloth. Heights differ a little from book to book */
 const face=(b,band)=>'<span class="sp face" style="background:'+color(b)+';--t:'+(isReading(b)?96:98+hash(b.title)%4*3)+'px" aria-hidden="true"'+(onWeb?' data-ck="'+esc(coverKey(b))+'"':'')+'><i>'+esc(b.title)+'</i>'+(band?'<u>★5</u>':'')+coverImg(b)+'</span>';
+/* the person's own order, apart from the dates: what counts as recent for recommendations stays as it is.
+   Books not placed yet stand in front */
+function shelfBooks(){
+  const all=[...readingSorted(),...booksSorted()],ids=S.prefs.order?.ids;
+  if(!Array.isArray(ids)||!ids.length)return all;
+  const at=new Map(ids.map((id,i)=>[id,i]));
+  return [...all.filter(b=>!at.has(b.id)),...all.filter(b=>at.has(b.id)).sort((a,b)=>at.get(a.id)-at.get(b.id))];
+}
 function renderShelf(){
+  if(drag?.on)return;
   const tags=allTags();
   $('tagChips').innerHTML=tags.length?'<button class="tg" data-tag="" aria-pressed="'+(!S.tag)+'" type="button">すべて</button>'+tags.map(t=>'<button class="tg" data-tag="'+esc(t)+'" aria-pressed="'+(S.tag===t)+'" type="button">'+esc(t)+'</button>').join(''):'';
   $('tagChips').hidden=!tags.length;
-  const q=S.q.trim().toLowerCase(),all=[...readingSorted(),...booksSorted()];
+  const q=S.q.trim().toLowerCase(),all=shelfBooks();
   const bs=all.filter(b=>(!S.tag||(b.tags||[]).includes(S.tag))&&(!q||(b.title+' '+b.author+' '+reviewText(b)+' '+(b.tags||[]).join(' ')).toLowerCase().includes(q)));
   const filtering=!!(S.tag||q),stand=S.look!=='list'&&!filtering&&bs.length>0,N=stand?FACE_N:SHELF_N,shown=filtering||S.showAll?bs:bs.slice(0,N),rest=bs.length-N;
   document.querySelectorAll('[data-look]').forEach(b=>b.setAttribute('aria-pressed',(b.dataset.look==='list')===(S.look==='list')));
-  $('board').hidden=stand;
+  $('board').hidden=stand;$('shelfTip').hidden=!stand||bs.length<2;
   $('list').innerHTML=(stand?'<div class="shelf">'+shown.map(b=>'<button class="vol" type="button" data-open="'+esc(b.id)+'" aria-label="'+esc(b.title+(isReading(b)?' 読書中':b.rating?' 星'+b.rating:''))+'">'+(isReading(b)?'<span class="mark" aria-hidden="true"></span>':'')+face(b,b.rating===5)+'</button>').join('')+'</div>':bs.length?shown.map(b=>'<button class="rw ico" data-open="'+esc(b.id)+'" type="button">'+spine(b)+
     '<span class="ti"><b>'+esc(b.title)+'</b><small>'+esc([b.author,fmtD(b.date)].filter(Boolean).join('・'))+'</small></span><span class="acc">'+(isReading(b)?'読書中':stars(b.rating))+chev+'</span></button>').join(''):
     '<p class="empty">'+(all.length?'条件に合う本はありません':'読んだ本と読書中の本が、ここに並びます')+'</p>')+
+    (stand&&S.prefs.order?'<button class="rw" id="orderOff" type="button"><span class="ti orx">新しい順に戻す</span></button>':'')+
     (!filtering&&unrated().length?'<button class="rw" id="rateOpen" type="button"><span class="ti orx">★をまとめてつける（あと'+unrated().length+'冊）</span></button>':'')+
     (!filtering&&rest>0?'<button class="rw" id="shelfMore" type="button" aria-expanded="'+S.showAll+'"><span class="ti orx">'+(S.showAll?'新しい'+N+'冊だけ表示':'すべて表示（あと'+rest+'冊）')+'</span></button>':'');
 }
+
+/* ---------- moving books on the shelf ----------
+   Hold a book to lift it. The real buttons never leave their place in the page (only CSS order changes),
+   so the finger keeps its target; a copy follows the finger */
+let drag=null,dropped=0;
+const HOLD=380,SLIP=9;
+function liftBook(){
+  const d=drag;if(!d)return;
+  const r=d.el.getBoundingClientRect();
+  d.on=true;d.cells=[...d.box.children];d.dx=d.x-r.left;d.dy=d.y-r.top;
+  d.cells.forEach((c,i)=>c.style.order=i);
+  d.ghost=d.el.cloneNode(true);d.ghost.classList.add('ghost');d.ghost.removeAttribute('data-open');d.ghost.setAttribute('aria-hidden','true');
+  /* inside the page's own dark or light colours, but outside the list, which cuts off what sticks out */
+  document.body.append(d.ghost);d.el.classList.add('held');
+  moveGhost();d.raf=requestAnimationFrame(edgeScroll);
+}
+function moveGhost(){
+  const d=drag;d.ghost.style.transform='translate('+(d.x-d.dx)+'px,'+(d.y-d.dy-10)+'px) scale(1.08)';
+  const b=d.box.getBoundingClientRect(),x=d.x-d.dx+35-b.left,y=d.y-d.dy+63-b.top;
+  let best=null,gap=1/0;
+  for(const c of d.cells){const n=Math.hypot(c.offsetLeft+c.offsetWidth/2-x,(c.offsetTop+c.offsetHeight/2-y)*1.4);if(n<gap){gap=n;best=c}}
+  if(!best||best===d.el)return;
+  const was=new Map(d.cells.map(c=>[c,[c.offsetLeft,c.offsetTop]])),to=d.cells.indexOf(best);
+  d.cells.splice(d.cells.indexOf(d.el),1);d.cells.splice(to,0,d.el);d.moved=true;
+  d.cells.forEach((c,i)=>c.style.order=i);
+  if(matchMedia('(prefers-reduced-motion:reduce)').matches)return;
+  for(const c of d.cells){const [l,t]=was.get(c),mx=l-c.offsetLeft,my=t-c.offsetTop;if((mx||my)&&c!==d.el)c.animate([{transform:'translate('+mx+'px,'+my+'px)'},{transform:'none'}],{duration:220,easing:'cubic-bezier(.2,.8,.2,1)'})}
+}
+/* near the top or bottom of the screen the page rolls on */
+function edgeScroll(){
+  const d=drag;if(!d?.on)return;
+  const up=130-d.y,down=d.y-(innerHeight-100),v=up>0?-Math.min(12,up/7):down>0?Math.min(12,down/7):0;
+  if(v){const was=scrollY;scrollBy(0,v);if(scrollY!==was)moveGhost()}
+  d.raf=requestAnimationFrame(edgeScroll);
+}
+function endDrag(keep){
+  const d=drag;if(!d)return;
+  clearTimeout(d.timer);cancelAnimationFrame(d.raf);drag=null;
+  if(!d.on)return;
+  dropped=Date.now();d.ghost.remove();
+  if(keep&&d.moved){
+    const ids=d.cells.map(c=>c.dataset.open),here=new Set(ids);
+    put('prefs','order',{id:'order',ids:[...ids,...shelfBooks().map(b=>b.id).filter(id=>!here.has(id))],updated:Date.now()});
+  }else render();
+}
+$('list').addEventListener('pointerdown',e=>{
+  const el=e.target.closest('.shelf .vol');if(drag){if(e.pointerId!==drag.id)endDrag(false);return}
+  if(!el||e.button||el.parentNode.children.length<2)return;
+  drag={id:e.pointerId,el,box:el.parentNode,x:e.clientX,y:e.clientY,on:false,timer:setTimeout(liftBook,HOLD)};
+});
+document.addEventListener('pointermove',e=>{
+  const d=drag;if(!d||e.pointerId!==d.id)return;
+  if(!d.on){if(Math.hypot(e.clientX-d.x,e.clientY-d.y)>SLIP)endDrag(false);return}
+  d.x=e.clientX;d.y=e.clientY;moveGhost();
+});
+document.addEventListener('pointerup',e=>{if(e.pointerId===drag?.id)endDrag(true)});
+document.addEventListener('pointercancel',e=>{if(e.pointerId===drag?.id)endDrag(false)});
+/* once a book is lifted, the page must not scroll under the finger */
+$('list').addEventListener('touchmove',e=>{if(drag?.on&&e.cancelable)e.preventDefault()},{passive:false});
+$('list').addEventListener('contextmenu',e=>{if(e.target.closest('.shelf .vol'))e.preventDefault()});
+$('list').addEventListener('dragstart',e=>e.preventDefault());
+/* letting go is not a tap */
+$('list').addEventListener('click',e=>{if(Date.now()-dropped<350&&e.target.closest('.vol')){e.preventDefault();e.stopPropagation()}},true);
 
 function renderWish(){
   const ws=Object.values(S.wish).sort((a,b)=>(b.at||0)-(a.at||0));
@@ -1324,6 +1403,10 @@ document.addEventListener('click',e=>{
   else if(ds.mood){const x=ds.mood,on=mood.on.includes(x);mood.on=on?mood.on.filter(y=>y!==x):[...mood.on,x];t.setAttribute('aria-pressed',!on)}
   else if(ds.why){const on=t.getAttribute('aria-pressed')==='true';toggleWhy(ds.pkey,ds.why);t.setAttribute('aria-pressed',!on)}
   else if(t.id==='rateOpen')openRate();
+  else if(t.id==='orderOff'){
+    if(ds.sure){put('prefs','order',null);toast('新しい順に戻しました')}
+    else{ds.sure='1';t.firstChild.textContent='もう一度押すと、並べた順番が消えます'}
+  }
   else if(ds.rate)rate(t.closest('[data-rates]'),+ds.rate);
   else if(t.id==='redo')openRedo();
   else if(t.id==='redoGo'||t.id==='moodGo'){keepMood();closeSheet();askRec(false)}
@@ -1387,13 +1470,13 @@ sheet.addEventListener('submit',e=>{
   else if(f==='impForm'){
     let o;try{o=JSON.parse($('importBox').value)}catch(err){toast('読み込めない形式です');return}
     if(o?.app!=='shisho-san'){toast('司書さんの記録ではないようです');return}
-    let n=0;
+    let n=0;const newIds={};
     const byTitle={};for(const x of Object.values(S.books))byTitle[key(x.title)]=x.id;
     for(const b of o.books||[])if(b?.id&&b.title){
       const same=[b.title,...(b.aka||[])].map(key).map(k=>byTitle[k]).find(Boolean);
-      const {aka,...rest}=b;const id=same||String(b.id);put('books',id,{...rest,id});n++}
+      const {aka,...rest}=b;const id=same||String(b.id);newIds[b.id]=id;put('books',id,{...rest,id});n++}
     for(const w of o.wish||[])if(w?.id&&w.title)put('wish',String(w.id),w);
-    for(const x of o.prefs||[])if(x?.id==='main'&&Array.isArray(x.avoid))put('prefs','main',x);else if(x?.id==='mood'&&Array.isArray(x.on))put('prefs','mood',x);
+    for(const x of o.prefs||[])if(x?.id==='main'&&Array.isArray(x.avoid))put('prefs','main',x);else if(x?.id==='mood'&&Array.isArray(x.on))put('prefs','mood',x);else if(x?.id==='order'&&Array.isArray(x.ids))put('prefs','order',{...x,ids:[...new Set(x.ids.map(i=>newIds[i]||String(i)))]});
     for(const r of o.recs||[])if(r?.month){
       /* a month that already has picks keeps them as earlier picks, so nothing recommended is forgotten */
       const mk=String(r.month),ex=S.recs[mk],have=new Set((r.picks||[]).map(p=>key(p.title)));
