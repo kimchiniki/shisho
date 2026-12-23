@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="app-version" content="2026-12-23.1">
+<meta name="app-version" content="2026-12-23.2">
 <meta name="theme-color" content="#f4f3ee" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0e1310" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -348,11 +348,17 @@ const onWeb=!window.claude;
 function toast(m){$('toastT').textContent=m;const t=$('toast');t.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('on'),2200)}
 
 /* ---------- storage ---------- */
-function loadLocal(){try{const o=JSON.parse(localStorage.getItem(LS)||'{}');for(const k of ['books','wish','recs','prefs'])S[k]=o[k]||{}}catch(e){}}
-function saveLocal(){try{localStorage.setItem(LS,JSON.stringify({books:S.books,wish:S.wish,recs:S.recs,prefs:S.prefs}))}catch(e){toast('この端末に保存できませんでした')}}
+const KINDS=['books','wish','recs','prefs'];
+/* what the shared shelf on the relay server knows. at: when each record was last changed. dirty: changed here and not sent yet.
+   Kept in the same place as the records, so the two can never disagree */
+const newSyn=o=>({gen:o?.gen||'',since:o?.since||0,at:o?.at||{},dirty:o?.dirty||{}});
+let syn=newSyn();
+function loadLocal(){try{const o=JSON.parse(localStorage.getItem(LS)||'{}');for(const k of KINDS)S[k]=o[k]||{};syn=newSyn(o.sync)}catch(e){}}
+function saveLocal(){try{localStorage.setItem(LS,JSON.stringify({books:S.books,wish:S.wish,recs:S.recs,prefs:S.prefs,...(onWeb?{sync:syn}:{})}))}catch(e){toast('この端末に保存できませんでした')}}
 const chains={};
 function put(kind,id,obj){
   if(obj)S[kind][id]=obj;else delete S[kind][id];
+  if(onWeb){const k=kind+'/'+id;syn.dirty[k]=syn.at[k]=Math.max(Date.now(),(syn.at[k]||0)+1);syncSoon()}
   render();
   if(S.mode!=='db'){saveLocal();return Promise.resolve()}
   const k=kind+'/'+id,ref=db.doc(base+kind+'/'+id);
@@ -363,9 +369,9 @@ function put(kind,id,obj){
 /* ---------- relay server (GitHub page only) ---------- */
 const apiConf=()=>{try{const o=JSON.parse(localStorage.getItem(LS_API)||'{}');return {url:API_URL||o.url||'',pass:o.pass||''}}catch(e){return {url:API_URL,pass:''}}};
 const b64=blob=>new Promise((ok,no)=>{const f=new FileReader();f.onload=()=>ok(String(f.result).split(',')[1]||'');f.onerror=()=>no({code:'image_rejected'});f.readAsDataURL(blob)});
-async function callApi(conf,body,signal){
+async function callApi(conf,body,signal,keepalive=false){
   let txt;
-  try{const r=await fetch(conf.url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pass:conf.pass,...body}),signal});txt=await r.text()}
+  try{const r=await fetch(conf.url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pass:conf.pass,...body}),signal,keepalive});txt=await r.text()}
   catch(e){throw {code:'offline'}}
   let o;try{o=JSON.parse(txt)}catch(e){throw {code:'failed'}}
   if(o?.error||!o?.data)throw {code:o?.error||'failed'};
@@ -383,6 +389,67 @@ function connectApi(){
 const API_ERR={bad_pass:'合言葉が違います。「司書さんとの接続」で入れ直してください。',offline:'司書さんにつながりませんでした。通信を確かめて、もう一度試してください。',
   no_credit:'Claude APIの残高がないか、月の上限に達しています。Claude Consoleで確かめてください。',bad_key:'APIキーが使えません。Cloudflareに登録したキーを確かめてください。',
   not_ready:'中継サーバーに、APIキーか合言葉がまだ登録されていません。',bad_origin:'このページからは中継サーバーを使えない設定になっています。'};
+
+/* ---------- the same shelf on every device (GitHub page only) ----------
+   Records are always saved here first, then sent. The later change to a record wins. */
+const sy={busy:false,again:false,fresh:false,err:'',last:0,timer:0};
+const synced=()=>onWeb&&!!sample;
+/* records from before there was a shared shelf have no time of their own */
+const bornAt=(k,o)=>k==='recs'?1:o.updated||o.at||1;
+function syncSoon(){if(!synced())return;clearTimeout(sy.timer);sy.timer=setTimeout(syncNow,800)}
+function markAll(seen){
+  for(const k of KINDS)for(const [id,o] of Object.entries(S[k])){
+    const n=k+'/'+id,at=syn.at[n]||bornAt(k,o);
+    if(!(seen[n]>=at))syn.dirty[n]=syn.at[n]=at;
+  }
+}
+async function syncNow(leaving){
+  if(!synced())return;
+  if(sy.busy){sy.again=true;return}
+  clearTimeout(sy.timer);sy.busy=true;sy.again=false;sy.last=Date.now();
+  const sent={...syn.dirty},gen=syn.gen;
+  const changes=Object.entries(sent).map(([n,at])=>{const i=n.indexOf('/'),k=n.slice(0,i),id=n.slice(i+1);return {k,id,at,v:S[k]?.[id]||null}});
+  const body={task:'sync',gen,since:syn.since,changes};
+  try{
+    /* a page being closed may only send a little */
+    const v=await callApi(apiConf(),body,leaving===true?undefined:within(30000),leaving===true&&JSON.stringify(body).length<15000);
+    if(!v.gen||!Array.isArray(v.items))throw {code:'failed'};
+    let changed=false;const seen={},fresh=v.gen!==gen;
+    for(const [n,at] of Object.entries(sent))if(syn.dirty[n]===at)delete syn.dirty[n];
+    for(const {k,id,at,v:o} of v.items){
+      if(!KINDS.includes(k)||typeof id!=='string'||id==='__proto__')continue;
+      const n=k+'/'+id;seen[n]=at;
+      const here=syn.dirty[n]||(fresh&&S[k][id]?syn.at[n]||bornAt(k,S[k][id]):0);
+      if(here>at)continue;
+      if(JSON.stringify(S[k][id]||null)!==JSON.stringify(o)){changed=true;if(o)S[k][id]=o;else delete S[k][id]}
+      syn.at[n]=at;delete syn.dirty[n];
+    }
+    /* first time with this shelf: what is only on this device goes up too */
+    if(fresh)markAll(seen);
+    syn.gen=v.gen;syn.since=v.seq;sy.err='';
+    saveLocal();
+    if(fresh&&Object.keys(syn.dirty).length)sy.again=true;else sy.fresh=true;
+    if(changed)render();else renderStatus();
+  }catch(e){sy.err=e?.code||'failed';sy.again=false;renderStatus()}
+  sy.busy=false;
+  if(sy.again)syncNow();else if(sy.fresh)maybeAuto();
+}
+/* back on this page: first see what the other device did, so this month's books are not chosen twice */
+function wake(){if(!synced())return;sy.fresh=false;syncNow()}
+if(onWeb){
+  document.addEventListener('visibilitychange',()=>{if(document.hidden){if(Object.keys(syn.dirty).length)syncNow(true)}});
+  addEventListener('focus',()=>{if(Date.now()-sy.last>5000)syncNow()});
+  addEventListener('online',()=>syncNow());
+  setInterval(()=>{if(!document.hidden)syncNow()},60000);
+  /* another tab of this browser saved: take its records, or this tab would write old ones back */
+  addEventListener('storage',e=>{if(e.key===LS){loadLocal();render()}});
+}
+const syncText=()=>{
+  if(!synced())return '・この端末だけに保存中';
+  const n=Object.keys(syn.dirty).length;
+  if(sy.err==='bad_pass')return '・合言葉が違うため、そろえられません';
+  return sy.err?(n?'・まだ送っていない記録が'+n+'件':'・いまはつながっていません'):sy.fresh&&!n?'・ほかの端末とそろっています':'・そろえています…';
+};
 
 /* ---------- derived ---------- */
 const isReading=b=>b.status==='reading';
@@ -598,13 +665,13 @@ async function photoCover(file){
 function renderAvoid(){$('moodNow').textContent=moodText(S.prefs.mood)||'おまかせ';const a=avoidList();$('avoidNow').textContent=S.mode==='loading'||(S.mode==='db'&&!S.got.prefs)?'読み込んでいます…':a.length?a.join('、'):'なし'}
 function renderApi(){
   if(!onWeb)return;
-  $('apiBox').innerHTML='<div class="g" style="margin-top:20px"><button class="rw" id="apiOpen" type="button"><span class="ti"><b>司書さんとの接続</b><small>'+(sample?'接続の設定ずみ':'まだつながっていません')+'</small></span>'+chev+'</button></div><p class="gf">おすすめと表紙の読み取りに使います。つながなくても、記録はすべて使えます。</p>';
+  $('apiBox').innerHTML='<div class="g" style="margin-top:20px"><button class="rw" id="apiOpen" type="button"><span class="ti"><b>司書さんとの接続</b><small>'+(sample?'接続の設定ずみ':'まだつながっていません')+'</small></span>'+chev+'</button></div><p class="gf">おすすめと表紙の読み取りに使います。同じ合言葉を入れた端末どうしで、本棚をそろえます。つながなくても、記録はすべて使えます。</p>';
 }
 function render(){renderAvoid();renderApi();renderStatus();renderRec();renderShelf();renderWish();renderPast();lookForCovers()}
 
 function renderStatus(){
   const n=booksSorted().length,r=readingSorted().length;
-  $('status').textContent=S.mode==='loading'?'本棚を開いています…':'読んだ本 '+n+'冊'+(r?'・読書中 '+r+'冊':'')+(S.mode==='local'?'・この端末だけに保存中':'');
+  $('status').textContent=S.mode==='loading'?'本棚を開いています…':'読んだ本 '+n+'冊'+(r?'・読書中 '+r+'冊':'')+(S.mode==='local'?syncText():'');
   $('count').textContent=n?n+'冊':'';
 }
 
@@ -1111,7 +1178,7 @@ async function runScan(file){
 /* prefill: {title, author, wishId, pk:"month|i", status} */
 function openForm(b,prefill){
   const src=b||prefill||{};scanReset();scan.wish=false;
-  draft={id:b?.id||null,title:src.title||'',author:src.author||'',status:prefill?.status||(b&&isReading(b)?'reading':'read'),
+  draft={id:b?.id||null,was:b?.updated||0,title:src.title||'',author:src.author||'',status:prefill?.status||(b&&isReading(b)?'reading':'read'),
     date:b?b.date||'':today(),started:b?.started||today(),rating:b?.rating||0,tags:(b?.tags||[]).join('、'),
     kind:kindOf(b||src),mode:b?.review?.mode||'free',text:b?.review?.text||'',answers:{...(b?.review?.answers||{})},wishId:prefill?.wishId||null,pk:prefill?.pk||null,finishing:!!prefill?.finishing};
   if(draft.finishing&&!draft.date)draft.date=today();
@@ -1154,6 +1221,7 @@ function saveForm(){
   syncDraft();const d=draft;
   if(!d.title.trim()){toast('タイトルを入れてください');$('fTitle').focus();return}
   const id=d.id||newId(),old=S.books[id],rd=d.status==='reading';
+  if(d.id&&(old?.updated||0)!==d.was){d.was=old?.updated||0;toast(old?'ほかの端末で直されています。もう一度押すと上書きします':'ほかの端末で消されています。もう一度押すと残します');return}
   const answers={};for(const [k] of allAsks())if((d.answers[k]||'').trim())answers[k]=d.answers[k].trim();
   const book={id,title:d.title.trim(),author:d.author.trim(),date:rd?'':d.date,rating:rd?0:d.rating||0,
     tags:d.tags.split(/[、,，]/).map(s=>s.trim()).filter(Boolean),
@@ -1302,7 +1370,7 @@ function openApi(){
     '<form class="msc" id="apiForm"><div class="g" style="margin-top:8px">'+
     (API_URL?'':'<div class="rw"><label class="fld"><span>中継サーバーのURL</span><input id="apiUrl" type="url" required autocapitalize="off" autocorrect="off" spellcheck="false" value="'+esc(c.url)+'" placeholder="https://"></label></div>')+
     '<div class="rw"><label class="fld"><span>合言葉</span><input id="apiPass" type="password" required autocapitalize="off" autocorrect="off" autocomplete="off" value="'+esc(c.pass)+'"></label></div></div>'+
-    '<p class="gf" id="apiMsg" role="status">Cloudflareに登録した合言葉を入れます。この端末にだけ保存し、「すべての記録をコピー」には含めません。</p>'+
+    '<p class="gf" id="apiMsg" role="status">Cloudflareに登録した合言葉を入れます。合言葉はこの端末にだけ保存し、「すべての記録をコピー」には含めません。つなぐと、読書記録を自分のCloudflareにも保存し、同じ合言葉を入れた端末とそろえます。表紙の写真は送りません。</p>'+
     (c.pass?'<div class="g" style="margin-top:20px"><button class="rw dz" id="apiOff" type="button">接続をやめる</button></div>':'')+'</form>');
 }
 async function saveApi(){
@@ -1316,7 +1384,7 @@ async function saveApi(){
     await callApi(conf,{task:'ping'});
     if(!msg.isConnected)return;
     localStorage.setItem(LS_API,JSON.stringify(conf));
-    S.recErr='';connectApi();closeSheet();render();toast('つながりました');maybeAuto();
+    S.recErr='';connectApi();closeSheet();render();toast('つながりました');wake();
   }catch(e){say(e?.code==='bad_pass'?'合言葉が違います。':API_ERR[e?.code]||'つながりませんでした。URLと合言葉を確かめてください。',1)}
   finally{saveApi.busy=false}
 }
@@ -1489,7 +1557,7 @@ ${JSON.stringify(oldRecords)}`:''}`;
   }
 }
 function maybeAuto(){
-  if(S.autoTried||!sample||S.busy)return;
+  if(S.autoTried||!sample||S.busy||(onWeb&&!sy.fresh))return;
   if(S.mode==='db'&&!(S.fresh.recs&&S.fresh.books&&S.fresh.prefs))return;
   if(S.recs[monthKey()]||!booksSorted().length)return;
   if(onWeb){
@@ -1638,7 +1706,7 @@ async function checkUpdate(){
     if(v&&v!==APP_V){newV=v;applyUpdate()}
   }catch(e){}
 }
-document.addEventListener('visibilitychange',()=>{if(onWeb&&!document.hidden){checkUpdate();render();maybeAuto()}});
+document.addEventListener('visibilitychange',()=>{if(onWeb&&!document.hidden){checkUpdate();render();wake()}});
 sheet.addEventListener('close',()=>setTimeout(applyUpdate,2500));
 if(onWeb&&/[?&]v=/.test(location.search))history.replaceState(null,'',location.pathname);
 
@@ -1648,7 +1716,7 @@ if(onWeb){
   document.documentElement.classList.add('web');$('cvNote').hidden=false;
   openCoverDb().then(d=>{cvDb=d;cvReady=true;render()});
   S.mode='local';loadLocal();connectApi();try{navigator.storage?.persist?.()}catch(e){}
-  render();checkUpdate();maybeAuto();
+  render();checkUpdate();wake();
 }else (async()=>{
   let ns=null;
   try{if(window.claude?.use)ns=await Promise.race([window.claude.use('db'),new Promise(r=>setTimeout(()=>r(null),20000))])}catch(e){}
