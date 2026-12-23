@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="app-version" content="2026-12-23.2">
+<meta name="app-version" content="2026-12-23.3">
 <meta name="theme-color" content="#f4f3ee" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0e1310" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -183,6 +183,8 @@ label.fld input::placeholder,textarea::placeholder{color:var(--chev)}
 .seg button{min-height:32px;border-radius:7px;font-size:13px;font-weight:500;text-align:center}
 .seg button[aria-pressed=true]{background:light-dark(#fff,#636366);font-weight:600;box-shadow:0 3px 8px rgba(0,0,0,.12),0 3px 1px rgba(0,0,0,.04)}
 textarea.tx{display:block;width:100%;border:0;background:none;resize:none;min-height:180px;padding:12px 16px;font-size:17px;line-height:1.5;outline:0}
+#lText{field-sizing:content}
+#liveMsg{padding-right:10px;font-size:13px;color:var(--sub);white-space:nowrap}
 .qa{padding:12px 16px}
 .qa+.qa{border-top:.5px solid var(--sep)}
 .qa label{display:block;font-size:13px;color:var(--sub);margin-bottom:4px}
@@ -338,6 +340,8 @@ const SHELF_N=5,FACE_N=12;
 const LS_LOOK='shisho-san-look';
 try{S.look=localStorage.getItem(LS_LOOK)==='list'?'list':'shelf'}catch(e){S.look='shelf'}
 let db=null,base='',sample=null;
+/* the book that is open and can be written in. saved: its texts as last stored */
+let live=null;
 const LS='shisho-san-v1';
 /* outside Claude (the GitHub page), Claude is reached through the person's own relay server.
    API_URL: that server's address. The passphrase is typed once and stays on this device. */
@@ -396,7 +400,7 @@ const sy={busy:false,again:false,fresh:false,err:'',last:0,timer:0};
 const synced=()=>onWeb&&!!sample;
 /* records from before there was a shared shelf have no time of their own */
 const bornAt=(k,o)=>k==='recs'?1:o.updated||o.at||1;
-function syncSoon(){if(!synced())return;clearTimeout(sy.timer);sy.timer=setTimeout(syncNow,800)}
+function syncSoon(ms=800){if(!synced())return;clearTimeout(sy.timer);sy.timer=setTimeout(syncNow,ms)}
 function markAll(seen){
   for(const k of KINDS)for(const [id,o] of Object.entries(S[k])){
     const n=k+'/'+id,at=syn.at[n]||bornAt(k,o);
@@ -437,7 +441,7 @@ async function syncNow(leaving){
 /* back on this page: first see what the other device did, so this month's books are not chosen twice */
 function wake(){if(!synced())return;sy.fresh=false;syncNow()}
 if(onWeb){
-  document.addEventListener('visibilitychange',()=>{if(document.hidden){if(Object.keys(syn.dirty).length)syncNow(true)}});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden){liveSave(true);if(Object.keys(syn.dirty).length)syncNow(true)}});
   addEventListener('focus',()=>{if(Date.now()-sy.last>5000)syncNow()});
   addEventListener('online',()=>syncNow());
   setInterval(()=>{if(!document.hidden)syncNow()},60000);
@@ -667,7 +671,7 @@ function renderApi(){
   if(!onWeb)return;
   $('apiBox').innerHTML='<div class="g" style="margin-top:20px"><button class="rw" id="apiOpen" type="button"><span class="ti"><b>司書さんとの接続</b><small>'+(sample?'接続の設定ずみ':'まだつながっていません')+'</small></span>'+chev+'</button></div><p class="gf">おすすめと表紙の読み取りに使います。同じ合言葉を入れた端末どうしで、本棚をそろえます。つながなくても、記録はすべて使えます。</p>';
 }
-function render(){renderAvoid();renderApi();renderStatus();renderRec();renderShelf();renderWish();renderPast();lookForCovers()}
+function render(){renderAvoid();renderApi();renderStatus();renderRec();renderShelf();renderWish();renderPast();lookForCovers();liveMerge()}
 
 function renderStatus(){
   const n=booksSorted().length,r=readingSorted().length;
@@ -807,8 +811,8 @@ let draft=null;
 let avoid=null;
 /* the open mood choices: {on: chosen, text: own words} */
 let mood=null;
-function openSheet(html,small){sheet.classList.toggle('small',!!small);$('sheetBody').innerHTML=html;if(!sheet.open)sheet.showModal();$('sheetBody').querySelector('.msc')?.scrollTo(0,0)}
-function closeSheet(){draft=null;avoid=null;mood=null;cover=null;scanReset();sheet.close()}
+function openSheet(html,small){liveEnd();sheet.classList.toggle('small',!!small);$('sheetBody').innerHTML=html;if(!sheet.open)sheet.showModal();$('sheetBody').querySelector('.msc')?.scrollTo(0,0)}
+function closeSheet(){liveEnd();draft=null;avoid=null;mood=null;cover=null;scanReset();sheet.close()}
 const navBar=(l,t,r)=>'<div class="mnav"><span class="l">'+l+'</span><span class="t">'+esc(t)+'</span><span class="r">'+r+'</span></div>';
 const closeBtn='<button class="bb" type="button" data-close>閉じる</button>';
 const bookHead=(b,sub)=>'<div class="pk" style="margin:8px 4px 0">'+spine(b,1)+'<div><h2 class="vt">'+esc(b.title)+'</h2><p class="vm">'+esc(sub)+'</p></div></div>';
@@ -1250,18 +1254,86 @@ function rate(box,n){
   const nb={...b,rating:b.rating===n?0:n,updated:Date.now()};put('books',b.id,nb);
   const t=document.createElement('div');t.innerHTML=rateStars(nb);const el=t.firstChild;box.replaceWith(el);el.querySelector('[data-rate="'+n+'"]').focus();
 }
+/* a book opens ready to write in: stars and texts are saved as they are entered */
 function openView(id){
   const b=S.books[id];if(!b)return;draft=null;
-  const rv=b.review||{},rd=isReading(b);
-  const body=rv.mode==='q'?allAsks(b.kind).filter(([k])=>rv.answers?.[k]).map(([k,q])=>'<div class="qa"><label>'+esc(q)+'</label><p class="rv" style="padding:0">'+esc(rv.answers[k])+'</p></div>').join(''):(rv.text?'<p class="rv">'+esc(rv.text)+'</p>':'');
-  const sub=[b.author,rd?(b.started?fmtD(b.started)+'から読書中':'読書中'):(b.date?fmtD(b.date)+' 読了':'')].filter(Boolean).join('・');
-  openSheet(navBar(closeBtn,'','<button class="bb b" type="button" data-edit="'+esc(b.id)+'">直す</button>')+
+  const rd=isReading(b),sub=[b.author,rd?(b.started?fmtD(b.started)+'から読書中':'読書中'):(b.date?fmtD(b.date)+' 読了':'')].filter(Boolean).join('・');
+  openSheet(navBar(closeBtn,'','<span id="liveMsg" role="status"></span>')+
     '<div class="msc">'+bookHead(b,sub)+
-    (rd?'<button class="pb" type="button" data-finish="'+esc(b.id)+'">読み終えた</button>':
-    '<div class="g" style="margin-top:20px"><div class="rw"><span class="ti">評価</span><span class="acc">'+(b.rating?'<span class="stars-s" style="font-size:17px">'+'★'.repeat(b.rating)+'</span>':'なし')+'</span></div>'+
-    '<div class="rw"><span class="ti">タグ</span><span class="acc">'+esc((b.tags||[]).join('、')||'なし')+'</span></div></div>')+
-    '<h3 class="gh">'+(rd?'メモ・途中の感想':'感想')+(rv.mode==='q'?'（質問に答える）':'')+'</h3><div class="g">'+(body||'<p class="empty">'+(rd?'メモはまだありません':'感想はまだありません')+'</p>')+'</div>'+coverRows(b,'books')+'</div>');
+    (rd?'<button class="pb" type="button" data-finish="'+esc(b.id)+'">読み終えた</button>':'')+
+    '<div class="g" style="margin-top:20px">'+(rd?'':'<div class="rw"><span class="ti">評価</span><span class="stars" id="lStars"></span></div>')+
+    '<div class="rw"><span class="ti">タグ</span><span class="acc">'+esc((b.tags||[]).join('、')||'なし')+'</span></div>'+
+    '<button class="rw" type="button" data-edit="'+esc(b.id)+'"><span class="ti orx">題名・著者・日付・タグを直す</span></button></div>'+
+    '<h3 class="gh">'+(rd?'メモ・途中の感想':'感想')+'</h3><div id="lBox"></div>'+coverRows(b,'books')+'</div>');
+  live={id,mode:b.review?.mode==='q'?'q':'free',kind:kindOf(b),saved:{},last:b,timer:0,comp:false};
+  drawLive();liveStars();
 }
+/* f: the free text, otherwise the key of a question */
+const liveOf=(b,f)=>String((f==='f'?b?.review?.text:b?.review?.answers?.[f])||'').trim();
+const liveEls=()=>live?[...document.querySelectorAll('#lBox [data-lt]')]:[];
+const livePending=()=>liveEls().some(t=>t.value.trim()!==live.saved[t.dataset.lt]);
+function drawLive(){
+  const b=S.books[live.id]||live.last,rd=isReading(b),q=live.mode==='q',kn=live.kind==='knowledge',val=f=>live.saved[f]=liveOf(b,f);
+  /* answers written for the other kind of book stay in sight */
+  const own=asks(live.kind),qs=[...own,...allAsks(live.kind).filter(([k])=>!own.some(o=>o[0]===k)&&liveOf(b,k))];
+  live.saved={};
+  $('lBox').innerHTML='<div class="seg" role="group" aria-label="感想の書き方" style="margin-bottom:10px"><button type="button" data-lmode="free" aria-pressed="'+!q+'">自由に書く</button><button type="button" data-lmode="q" aria-pressed="'+q+'">質問に答える</button></div>'+
+    (q?'<div class="seg" role="group" aria-label="本の種類" style="margin-bottom:10px"><button type="button" data-lkind="novel" aria-pressed="'+!kn+'">小説</button><button type="button" data-lkind="knowledge" aria-pressed="'+kn+'">教養書</button></div><div class="g">'+
+      qs.map(([k,t])=>'<div class="qa"><label for="lq_'+k+'">'+esc(t)+'</label><textarea id="lq_'+k+'" data-lt="'+k+'" rows="2">'+esc(val(k))+'</textarea></div>').join('')+'</div>':
+      '<div class="g"><textarea class="tx" id="lText" data-lt="f" aria-label="感想" placeholder="'+(rd?'気になったページや、ここまでの気持ち。':'思ったことを、そのまま。')+'">'+esc(val('f'))+'</textarea></div>')+
+    '<p class="gf">書いたものは、自動で保存されます。</p>';
+}
+function liveStars(){
+  const el=$('lStars'),n=S.books[live?.id]?.rating||0;if(!el||el.dataset.n===String(n))return;
+  const at=el.contains(document.activeElement)?document.activeElement.dataset.lstar:'';
+  el.dataset.n=n;el.innerHTML=[1,2,3,4,5].map(i=>'<button type="button" data-lstar="'+i+'" class="'+(i<=n?'on':'')+'" aria-label="星'+i+'つ" aria-pressed="'+(i===n)+'">★</button>').join('');
+  if(at)el.querySelector('[data-lstar="'+at+'"]').focus({preventScroll:true});
+}
+const liveSay=t=>{const m=$('liveMsg');if(m)m.textContent=t};
+/* the same book was changed on another device while it is open here. Untouched text follows; when both wrote, both are kept */
+function liveMerge(){
+  if(!live||live.comp)return;
+  const b=S.books[live.id];
+  if(!b){if(!livePending()){live=null;closeSheet();toast('この本は、ほかの端末で消されました')}return}
+  live.last=b;liveStars();
+  for(const t of liveEls()){
+    const f=t.dataset.lt,was=live.saved[f],now=liveOf(b,f),mine=t.value.trim();
+    if(now===was)continue;
+    live.saved[f]=now;
+    if(mine===was)t.value=now;
+    else if(mine!==now){
+      t.value=!now?mine:was&&mine.startsWith(was)?now+'\n'+mine.slice(was.length).trim():now+'\n\n'+mine;
+      toast('ほかの端末で書いた分と、つなげました');liveSoon();
+    }
+  }
+}
+function liveSoon(){if(!live)return;clearTimeout(live.timer);live.timer=setTimeout(liveSave,700);liveSay('入力中…')}
+/* now: the page or the book is being closed, so there is no time to wait */
+function liveSave(now){
+  if(!live)return;
+  if(now!==true&&(live.comp||(synced()&&sy.busy&&!sy.fresh))){clearTimeout(live.timer);live.timer=setTimeout(liveSave,400);return}
+  clearTimeout(live.timer);
+  if(!livePending()){if($('liveMsg')?.textContent)liveSay('保存ずみ');return}
+  const b=S.books[live.id]||live.last,answers={...(b.review?.answers||{})};let text=b.review?.text||'';
+  for(const t of liveEls()){
+    const f=t.dataset.lt,v=t.value.trim();if(v===live.saved[f])continue;
+    live.saved[f]=v;if(f==='f')text=v;else if(v)answers[f]=v;else delete answers[f];
+  }
+  livePut({...b,review:{mode:live.mode,text,answers},...(live.mode==='q'?{kind:live.kind}:{})});
+}
+function livePut(b){live.last={...b,updated:Date.now()};put('books',b.id,live.last);syncSoon(3000);liveSay('保存ずみ')}
+function liveEnd(){if(!live)return;liveSave(true);clearTimeout(live.timer);live=null;if(Object.keys(syn.dirty).length)syncSoon(300)}
+function liveStar(n){const b=S.books[live.id];if(b)livePut({...b,rating:b.rating===n?0:n})}
+/* only looking at the other way of writing changes nothing; one that already has text becomes the review */
+function liveMode(m){
+  liveSave(true);if(!live||live.mode===m)return;live.mode=m;
+  const b=S.books[live.id],rv=b?.review||{};
+  drawLive();
+  if(m==='q'?Object.values(rv.answers||{}).some(Boolean):rv.text)livePut({...b,review:{text:'',answers:{},...rv,mode:m}});
+}
+function liveKind(k){liveSave(true);if(!live||live.kind===k)return;live.kind=k;drawLive();const b=S.books[live.id];if(b)livePut({...b,kind:k})}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)liveSave(true)});
+addEventListener('pagehide',()=>liveSave(true));
 function getPick(pk){const [mk,i]=String(pk).split('|');const r=S.recs[mk];return r?.picks?.[+i]?{r,mk,i:+i,p:r.picks[+i]}:null}
 function setReaction(pk,rx){const g=getPick(pk);if(!g)return;const picks=g.r.picks.map((q,j)=>j===g.i?{...q,reaction:rx,why:[]}:q);put('recs',g.mk,{...g.r,picks})}
 function toggleWhy(pk,w){
@@ -1586,9 +1658,12 @@ document.addEventListener('click',e=>{
   else if(ds.rate)rate(t.closest('[data-rates]'),+ds.rate);
   else if(t.id==='redo')openRedo();
   else if(t.id==='redoGo'||t.id==='moodGo'){keepMood();closeSheet();askRec(false)}
+  else if(ds.lstar){liveSave(true);if(live)liveStar(+ds.lstar)}
+  else if(ds.lmode)liveMode(ds.lmode);
+  else if(ds.lkind)liveKind(ds.lkind);
   else if(ds.open)openView(ds.open);
-  else if(ds.edit)openForm(S.books[ds.edit]);
-  else if(ds.finish){const b=S.books[ds.finish];if(b){openForm(b,{status:'read',finishing:true});draft.status='read';draft.date=today();drawForm()}}
+  else if(ds.edit){liveSave(true);openForm(S.books[ds.edit])}
+  else if(ds.finish){liveSave(true);const b=S.books[ds.finish];if(b){openForm(b,{status:'read',finishing:true});draft.status='read';draft.date=today();drawForm()}}
   else if(ds.pk)openPick(ds.pk);
   else if(ds.past)openPast(ds.past);
   else if(ds.wish)openWish(ds.wish);
@@ -1668,7 +1743,7 @@ sheet.addEventListener('submit',e=>{
     closeSheet();toast([n?n+'冊':'',(o.recs||[]).length?'おすすめ':''].filter(Boolean).join('と')+'を読み込みました');
   }
 });
-sheet.addEventListener('close',()=>{draft=null;avoid=null;mood=null;cover=null;scanReset()});
+sheet.addEventListener('close',()=>{liveEnd();draft=null;avoid=null;mood=null;cover=null;scanReset()});
 sheet.addEventListener('change',e=>{if(e.target.id==='scanFile'&&e.target.files[0])runScan(e.target.files[0]);else if(e.target.id==='cvFile'&&e.target.files[0])photoCover(e.target.files[0])});
 /* a picture that cannot load (no connection, or gone) gives way to the plain spine */
 document.addEventListener('error',e=>{if(e.target.matches?.('.sp img'))e.target.remove()},true);
@@ -1676,6 +1751,9 @@ addEventListener('online',()=>{cvWait=0;if(onWeb)render()});
 sheet.addEventListener('click',e=>{if(e.target===sheet)closeSheet()});
 /* Enter in the add field adds, instead of saving the sheet */
 sheet.addEventListener('keydown',e=>{if(e.target.id==='codeNum'&&e.key==='Enter'){e.preventDefault();codeTyped()}if(e.target.id==='avoidNew'&&e.key==='Enter'){e.preventDefault();if(!e.isComposing&&e.keyCode!==229)addAvoid()}});
+sheet.addEventListener('input',e=>{if(e.target.dataset.lt)liveSoon()});
+sheet.addEventListener('compositionstart',()=>{if(live)live.comp=true});
+sheet.addEventListener('compositionend',()=>{if(live){live.comp=false;liveSoon()}});
 $('q').addEventListener('input',e=>{S.q=e.target.value;renderShelf()});
 const nav=$('nav');
 const onScroll=()=>nav.classList.toggle('sc-ed',scrollY>36);
